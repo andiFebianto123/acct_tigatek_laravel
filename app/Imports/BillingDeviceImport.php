@@ -85,27 +85,50 @@ class BillingDeviceImport implements OnEachRow, WithHeadingRow
             )
         );
 
-        BillingDevice::updateOrCreate(
-            [
-                'device_id' => $deviceId,
-                'company_id' => $this->companyId,
-            ],
-            [
-                'client_id' => $clientId,
-                'code_billing' => isset($data['code_billing']) ? trim($data['code_billing']) : (isset($data['kode_billing']) ? trim($data['kode_billing']) : null),
-                'phone' => isset($data['phone']) ? trim($data['phone']) : null,
-                'vehicle_uid' => isset($data['vehicle_uid']) ? trim($data['vehicle_uid']) : null,
-                'vehicle_name' => isset($data['vehicle_name']) ? trim($data['vehicle_name']) : null,
-                'imei' => isset($data['imei']) ? trim($data['imei']) : null,
-                'speed_limit' => isset($data['speed_limit']) ? (int) $data['speed_limit'] : null,
-                'sim_network' => isset($data['sim_network']) ? trim($data['sim_network']) : null,
-                'category' => isset($data['category']) ? trim($data['category']) : null,
-                'model' => isset($data['model']) ? trim($data['model']) : null,
-                'subscription_expiry_date' => $subscriptionExpiryDate,
-                'installation_date' => $installationDate,
-                'expired_date' => $expiredDate,
-            ]
-        );
+        $imei = isset($data['imei']) ? trim((string) $data['imei']) : null;
+        $imei = $imei === '' ? null : $imei;
+
+        $phone = isset($data['phone']) ? trim((string) $data['phone']) : null;
+        $phone = $phone === '' ? null : $phone;
+
+        $attributes = [
+            'company_id' => $this->companyId,
+            'device_id' => $deviceId,
+            'client_id' => $clientId,
+            'code_billing' => isset($data['code_billing']) ? trim((string) $data['code_billing']) : (isset($data['kode_billing']) ? trim((string) $data['kode_billing']) : null),
+            'phone' => $phone,
+            'vehicle_uid' => isset($data['vehicle_uid']) ? trim((string) $data['vehicle_uid']) : null,
+            'vehicle_name' => isset($data['vehicle_name']) ? trim((string) $data['vehicle_name']) : null,
+            'imei' => $imei,
+            'speed_limit' => isset($data['speed_limit']) && $data['speed_limit'] !== '' ? (int) $data['speed_limit'] : null,
+            'sim_network' => isset($data['sim_network']) ? trim((string) $data['sim_network']) : null,
+            'category' => isset($data['category']) ? trim((string) $data['category']) : null,
+            'model' => isset($data['model']) ? trim((string) $data['model']) : null,
+            'subscription_expiry_date' => $subscriptionExpiryDate,
+            'installation_date' => $installationDate,
+            'expired_date' => $expiredDate,
+        ];
+
+        // Allow duplicate device_id across rows; deduplicate per unit by imei, then phone, else create new.
+        if ($imei !== null) {
+            BillingDevice::updateOrCreate(
+                [
+                    'imei' => $imei,
+                    'company_id' => $this->companyId,
+                ],
+                $attributes
+            );
+        } elseif ($phone !== null) {
+            BillingDevice::updateOrCreate(
+                [
+                    'phone' => $phone,
+                    'company_id' => $this->companyId,
+                ],
+                $attributes
+            );
+        } else {
+            BillingDevice::create($attributes);
+        }
     }
 
     /**
