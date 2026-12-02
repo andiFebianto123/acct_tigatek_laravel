@@ -17,6 +17,7 @@ use App\Http\Helpers\CustomHelper;
 use App\Models\AccountTransaction;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class VoucherService
 {
@@ -537,6 +538,135 @@ class VoucherService
         $approval->save();
 
         return $approval;
+    }
+
+    /**
+     * Sinkronisasi approval untuk satu data voucher existing:
+     * - Jika belum ada voucher_edit / approval, tambahkan approval untuk $financeUser.
+     * - Jika sudah ada lebih dari 1 approval, sisakan 1 saja milik $financeUser (hapus selain itu).
+     */
+    public function syncExistingVoucherApproval(Voucher $voucher, User $financeUser, bool $dryRun = false): string
+    {
+        $latestEdit = VoucherEdit::where('voucher_id', $voucher->id)
+            ->orderByDesc('id')
+            ->first();
+
+        if (!$latestEdit) {
+            if (!$dryRun) {
+                DB::beginTransaction();
+                try {
+                    $voucherEdit = new VoucherEdit;
+                    $voucherEdit->voucher_id = $voucher->id;
+                    $voucherEdit->user_id = $financeUser->id;
+                    $voucherEdit->date_update = $voucher->created_at ?? Carbon::now();
+                    $voucherEdit->history_update = 'Generate data approval voucher existing';
+                    $voucherEdit->save();
+
+                    $approval = new Approval;
+                    $approval->model_type = VoucherEdit::class;
+                    $approval->model_id = $voucherEdit->id;
+                    $approval->no_apprv = 1;
+                    $approval->user_id = $financeUser->id;
+                    $approval->position = '';
+                    $approval->status = Approval::PENDING;
+                    $approval->save();
+
+                    DB::commit();
+                } catch (\Throwable $e) {
+                    DB::rollBack();
+                    Log::error("Gagal generate voucher_edit & approval untuk voucher ID {$voucher->id}: " . $e->getMessage());
+                    throw $e;
+                }
+            }
+
+            return 'created_edit_and_approval';
+        }
+
+        $approvals = Approval::where('model_type', VoucherEdit::class)
+            ->where('model_id', $latestEdit->id)
+            ->orderBy('no_apprv', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        if ($approvals->isEmpty()) {
+            if (!$dryRun) {
+                DB::beginTransaction();
+                try {
+                    $approval = new Approval;
+                    $approval->model_type = VoucherEdit::class;
+                    $approval->model_id = $latestEdit->id;
+                    $approval->no_apprv = 1;
+                    $approval->user_id = $financeUser->id;
+                    $approval->position = '';
+                    $approval->status = Approval::PENDING;
+                    $approval->save();
+
+                    DB::commit();
+                } catch (\Throwable $e) {
+                    DB::rollBack();
+                    Log::error("Gagal menambahkan approval untuk voucher ID {$voucher->id}: " . $e->getMessage());
+                    throw $e;
+                }
+            }
+
+            return 'added_approval';
+        }
+
+        if ($approvals->count() > 1) {
+            if (!$dryRun) {
+                DB::beginTransaction();
+                try {
+                    $financeApproval = $approvals
+                        ->where('user_id', $financeUser->id)
+                        ->sortByDesc(fn ($item) => $item->status === Approval::APPROVED ? 1 : 0)
+                        ->first();
+
+                    if ($financeApproval) {
+                        Approval::where('model_type', VoucherEdit::class)
+                            ->where('model_id', $latestEdit->id)
+                            ->where('id', '!=', $financeApproval->id)
+                            ->delete();
+
+                        if ((int) $financeApproval->no_apprv !== 1) {
+                            $financeApproval->no_apprv = 1;
+                            $financeApproval->save();
+                        }
+                    } else {
+                        Approval::where('model_type', VoucherEdit::class)
+                            ->where('model_id', $latestEdit->id)
+                            ->delete();
+
+                        $approval = new Approval;
+                        $approval->model_type = VoucherEdit::class;
+                        $approval->model_id = $latestEdit->id;
+                        $approval->no_apprv = 1;
+                        $approval->user_id = $financeUser->id;
+                        $approval->position = '';
+                        $approval->status = Approval::PENDING;
+                        $approval->save();
+                    }
+
+                    DB::commit();
+                } catch (\Throwable $e) {
+                    DB::rollBack();
+                    Log::error("Gagal merapikan approval untuk voucher ID {$voucher->id}: " . $e->getMessage());
+                    throw $e;
+                }
+            }
+
+            return 'reduced_to_finance';
+        }
+
+        $singleApproval = $approvals->first();
+        if ($singleApproval && (int) $singleApproval->user_id === (int) $financeUser->id && (int) $singleApproval->no_apprv !== 1) {
+            if (!$dryRun) {
+                $singleApproval->no_apprv = 1;
+                $singleApproval->save();
+            }
+            return 'normalized_order';
+        }
+
+        return 'skipped';
     }
 
     private function normalize($value)
