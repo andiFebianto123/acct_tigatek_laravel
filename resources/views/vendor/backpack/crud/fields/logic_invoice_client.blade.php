@@ -527,7 +527,7 @@
                     // Inisialisasi Manager
                     this.formManager = new ProformaFormManager(form);
                     this.repeatableManager = new ProformaRepeatableManager(form, function() {
-                        countTotalPrice();
+                        countTotalPrice(true);
                     });
 
                     var entry = {!! json_encode($set_value) !!};
@@ -647,8 +647,9 @@
                                 var $holder = $(form).find('[data-repeatable-holder="invoice_client_details_edit"], [data-repeatable-holder="invoice_client_details"]').first();
                                 if (!$holder.length) $holder = $(form).find('[data-repeatable-holder]').first();
                                 var hasItems = $holder.length && $holder.find('> .repeatable-element, > .well').length > 0;
+                                var totalItemsInForm = instance.repeatableManager.calculateTotalItems();
 
-                                if (hasItems) {
+                                if (hasItems && totalItemsInForm > 0) {
                                     countTotalPrice();
                                 } else {
                                     var rawJobValue = (poData.job_value !== undefined && poData.job_value !== null) ? poData.job_value : 0;
@@ -670,23 +671,24 @@
                         });
                     });
 
-                    // Event listener nominal utama, PPN, dan PPh
-                    $(form + ' #nominal_exclude_ppn_masked').on('keyup input change', function() {
+                    // Event listener nominal utama, PPN, dan PPh (delegated & namespaced agar tidak terhapus oleh mask_currency)
+                    $(form).off('keyup.calcExc input.calcExc change.calcExc', '#nominal_exclude_ppn_masked')
+                           .on('keyup.calcExc input.calcExc change.calcExc', '#nominal_exclude_ppn_masked', function() {
                         instance.logicFormulaNoPO();
-                        countTotalPrice();
                     });
 
-                    $(form + ' input[name="tax_ppn"]').on('keyup input change', function() {
+                    $(form).off('keyup.calcTaxPpn input.calcTaxPpn change.calcTaxPpn', 'input[name="tax_ppn"]')
+                           .on('keyup.calcTaxPpn input.calcTaxPpn change.calcTaxPpn', 'input[name="tax_ppn"]', function() {
                         instance.logicFormulaNoPO();
-                        countTotalPrice();
                     });
 
-                    $(form + ' input[name="pph"]').on('keyup input change', function() {
+                    $(form).off('keyup.calcPph input.calcPph change.calcPph', 'input[name="pph"]')
+                           .on('keyup.calcPph input.calcPph change.calcPph', 'input[name="pph"]', function() {
                         instance.logicFormulaNoPO();
                     });
 
                     // Kalkulasi Real-time Akumulasi Item ke Nominal Exclude PPN
-                    var countTotalPrice = function() {
+                    var countTotalPrice = function(forceZero = false) {
                         var curr = $(form + ' select[name="currency_code"]').val() || 'IDR';
                         var total_items = instance.repeatableManager.calculateTotalItems();
 
@@ -694,7 +696,7 @@
                         if (!$holder.length) $holder = $(form).find('[data-repeatable-holder]').first();
                         var hasItems = $holder.length && $holder.find('> .repeatable-element, > .well').length > 0;
 
-                        if (hasItems) {
+                        if (hasItems && (total_items > 0 || forceZero)) {
                             var $maskedExc = $(form + ' #nominal_exclude_ppn_masked, ' + form + ' input[data-alt="nominal_exclude_ppn_masked"]');
                             var $hiddenExc = $(form + ' #nominal_exclude_ppn, ' + form + ' input[name="nominal_exclude_ppn"]');
 
@@ -708,9 +710,9 @@
                             if ($hiddenExc.length) {
                                 $hiddenExc.val(total_items);
                             }
-
-                            instance.logicFormulaNoPO();
                         }
+
+                        instance.logicFormulaNoPO();
                     }
 
                     // Inisialisasi Repeatable Handlers
@@ -724,7 +726,7 @@
                     // Listener Hapus & Tambah Item
                     $(document).on("click", ".delete-element", function() {
                         setTimeout(() => {
-                            countTotalPrice();
+                            countTotalPrice(true);
                         }, 100);
                     });
 
