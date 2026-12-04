@@ -20,7 +20,9 @@ class VoucherPaymentService
 
         foreach ($dto->voucher as $id_v) {
             $voucherItem = Voucher::find($id_v);
-            if (!$voucherItem) continue;
+            if (!$voucherItem || $voucherItem->payment_status === 'BAYAR') {
+                continue;
+            }
 
             // Pengecekan validasi: PO Supplier wajib di-Post Stok sebelum dilakukan pembayaran
             if ($voucherItem->po_type === 'supplier' || $voucherItem->reference_type === \App\Models\PurchaseOrder::class) {
@@ -32,10 +34,10 @@ class VoucherPaymentService
                 }
             }
 
-            $newVoucherPayment = new PaymentVoucher;
-            $newVoucherPayment->voucher_id = $voucherItem->id;
-            $newVoucherPayment->payment_type = $voucherItem->payment_type;
-            $newVoucherPayment->save();
+            PaymentVoucher::firstOrCreate(
+                ['voucher_id' => $voucherItem->id],
+                ['payment_type' => $voucherItem->payment_type]
+            );
 
             $castAccount = $voucherItem->account_source;
             if ($voucherItem->payment_type == 'NON RUTIN') {
@@ -65,6 +67,9 @@ class VoucherPaymentService
         if (!$voucher) {
             throw new \Exception('Voucher tidak ditemukan');
         }
+        if ($voucher->payment_status === 'BAYAR') {
+            throw new \Exception("Voucher {$voucher->no_voucher} sudah berstatus BAYAR.");
+        }
 
         // Pengecekan validasi: PO Supplier wajib di-Post Stok sebelum dilakukan pembayaran
         if ($voucher->po_type === 'supplier' || $voucher->reference_type === \App\Models\PurchaseOrder::class) {
@@ -76,10 +81,10 @@ class VoucherPaymentService
             }
         }
 
-        $newVoucherPayment = new PaymentVoucher;
-        $newVoucherPayment->voucher_id = $voucher->id;
-        $newVoucherPayment->payment_type = $voucher->payment_type;
-        $newVoucherPayment->save();
+        PaymentVoucher::firstOrCreate(
+            ['voucher_id' => $voucher->id],
+            ['payment_type' => $voucher->payment_type]
+        );
         
         $castAccount = $voucher->account_source;
         if ($voucher->payment_type == 'NON RUTIN') {

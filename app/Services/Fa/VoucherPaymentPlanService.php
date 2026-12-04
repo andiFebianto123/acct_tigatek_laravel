@@ -27,7 +27,9 @@ class VoucherPaymentPlanService
 
         foreach ($dto->voucher as $id_v) {
             $voucher = Voucher::find($id_v);
-            if (!$voucher) continue;
+            if (!$voucher || $voucher->payment_status === 'BAYAR' || PaymentVoucher::where('voucher_id', $voucher->id)->exists()) {
+                continue;
+            }
 
             if ($voucher->payment_type === 'SUBKON') {
                 $event['crudTable-voucher_payment_plan_subkon_create_success'] = true;

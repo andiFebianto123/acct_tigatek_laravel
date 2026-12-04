@@ -26,8 +26,15 @@ class VoucherPaymentRepository
             ->select(DB::raw('MAX(id) as id'), 'model_type', 'model_id')
             ->groupBy('model_type', 'model_id');
 
+        $p_v_latest = DB::table('payment_vouchers')
+            ->select(DB::raw('MAX(id) as id'))
+            ->groupBy('voucher_id');
+
         $total_voucher_data_non_rutin = DB::table('payment_vouchers')
             ->selectRaw('SUM(vouchers.payment_transfer_base) as jumlah_nilai_transfer')
+            ->joinSub($p_v_latest, 'p_v_latest', function ($join) {
+                $join->on('p_v_latest.id', '=', 'payment_vouchers.id');
+            })
             ->leftJoin('vouchers', 'vouchers.id', '=', 'payment_vouchers.voucher_id')
             ->leftJoin('log_payments as log_void', function ($join) {
                 $join->on('log_void.reference_id', '=', 'vouchers.id')
@@ -71,6 +78,9 @@ class VoucherPaymentRepository
         // 2. Summary for SUBKON (RUTIN)
         $total_voucher_data_rutin = DB::table('payment_vouchers')
             ->selectRaw('SUM(vouchers.payment_transfer_base) as jumlah_nilai_transfer')
+            ->joinSub($p_v_latest, 'p_v_latest', function ($join) {
+                $join->on('p_v_latest.id', '=', 'payment_vouchers.id');
+            })
             ->leftJoin('vouchers', 'vouchers.id', '=', 'payment_vouchers.voucher_id')
             ->leftJoin('log_payments as log_void', function ($join) {
                 $join->on('log_void.reference_id', '=', 'vouchers.id')
@@ -124,16 +134,33 @@ class VoucherPaymentRepository
             ->where('id', $user_id)
             ->get();
 
-        $query->leftJoin('vouchers', 'vouchers.id', '=', 'payment_vouchers.voucher_id')
-            ->leftJoin('log_payments as log_void', function ($join) {
-                $join->on('log_void.reference_id', '=', 'vouchers.id')
-                    ->where('log_void.reference_type', '=', DB::raw('"App\\\\Models\\\\Voucher"'))
-                    ->where('log_void.name', '=', DB::raw('"CREATE_PAYMENT_VOUCHER"'));
+        $p_v_latest = DB::table('payment_vouchers')
+            ->select(DB::raw('MAX(id) as id'))
+            ->groupBy('voucher_id');
+
+        $a_p = DB::table('approvals')
+            ->select(DB::raw('MAX(id) as id'), 'model_type', 'model_id')
+            ->groupBy('model_type', 'model_id');
+
+        $l_p = DB::table('log_payments')
+            ->select(DB::raw('MAX(id) as id'), 'reference_type', 'reference_id', 'name')
+            ->where('reference_type', Voucher::class)
+            ->where('name', 'CREATE_PAYMENT_VOUCHER')
+            ->groupBy('reference_type', 'reference_id', 'name');
+
+        $query->joinSub($p_v_latest, 'p_v_latest', function ($join) {
+                $join->on('p_v_latest.id', '=', 'payment_vouchers.id');
             })
-            ->leftJoin('approvals', function ($join) {
-                $join->on('approvals.model_id', '=', 'vouchers.id')
-                    ->where('approvals.model_type', '=', DB::raw('"App\\\\Models\\\\Voucher"'));
+            ->leftJoin('vouchers', 'vouchers.id', '=', 'payment_vouchers.voucher_id')
+            ->leftJoinSub($l_p, 'l_p', function ($join) {
+                $join->on('l_p.reference_id', '=', 'vouchers.id');
             })
+            ->leftJoin('log_payments as log_void', 'log_void.id', '=', 'l_p.id')
+            ->leftJoinSub($a_p, 'a_p', function ($join) {
+                $join->on('a_p.model_id', '=', 'vouchers.id')
+                    ->where('a_p.model_type', '=', DB::raw('"App\\\\Models\\\\Voucher"'));
+            })
+            ->leftJoin('approvals', 'approvals.id', '=', 'a_p.id')
             ->leftJoin('subkons','subkons.id','=','vouchers.subkon_id')
             ->leftJoin('spk', function ($join) {
                 $join->on('spk.id', '=', 'vouchers.reference_id')
@@ -146,11 +173,16 @@ class VoucherPaymentRepository
             ->leftJoin('companies', 'companies.id', '=', 'vouchers.company_id');
 
         if ($user_approval->count() > 0) {
-            $query->leftJoin('approvals as user_live_approvals', function ($join) use ($user_id) {
-                $join->on('user_live_approvals.model_id', '=', 'vouchers.id')
-                    ->where('user_live_approvals.model_type', 'App\\Models\\Voucher')
-                    ->where('user_live_approvals.user_id', $user_id);
-            });
+            $u_l_a = DB::table('approvals')
+                ->select(DB::raw('MAX(id) as id'), 'model_type', 'model_id', 'user_id')
+                ->where('model_type', Voucher::class)
+                ->where('user_id', $user_id)
+                ->groupBy('model_type', 'model_id', 'user_id');
+
+            $query->leftJoinSub($u_l_a, 'u_l_a', function ($join) {
+                    $join->on('u_l_a.model_id', '=', 'vouchers.id');
+                })
+                ->leftJoin('approvals as user_live_approvals', 'user_live_approvals.id', '=', 'u_l_a.id');
 
             $query->select([
                 DB::raw("
@@ -339,6 +371,11 @@ class VoucherPaymentRepository
                     // ->orWhereNull('approvals.status');
             })
             ->where('vouchers.payment_status', 'BELUM BAYAR')
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('payment_vouchers')
+                    ->whereColumn('payment_vouchers.voucher_id', 'vouchers.id');
+            })
             ->select(DB::raw("
                 vouchers.*,
                 subkons.name as subkon_name,
