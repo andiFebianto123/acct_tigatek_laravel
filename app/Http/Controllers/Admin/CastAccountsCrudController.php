@@ -316,6 +316,11 @@ class CastAccountsCrudController extends CrudController
         // $detail = AccountTransaction::where('cast_account_id', $id)
         // ->where('is_first', 0)
         // ->orderBy('date_transaction', 'ASC')->get();
+        $voucherInvoiceByPo = DB::table('invoice_clients')
+            ->select('client_po_id', DB::raw("GROUP_CONCAT(DISTINCT invoice_number ORDER BY id ASC SEPARATOR ', ') as invoice_number"))
+            ->whereNotNull('client_po_id')
+            ->groupBy('client_po_id');
+
         $this->crud->query = $this->crud->query
             ->leftJoin('invoice_clients', function ($join) {
                 $join->on('account_transactions.reference_id', 'invoice_clients.id')
@@ -325,8 +330,11 @@ class CastAccountsCrudController extends CrudController
                 $join->on('account_transactions.reference_id', 'vouchers.id')
                     ->where('account_transactions.reference_type', 'App\\Models\\Voucher');
             })
-            ->leftJoin('invoice_clients as voucher_invoice', function ($join) {
-                $join->on('vouchers.client_po_id', 'voucher_invoice.client_po_id');
+            ->leftJoin('invoice_clients as voucher_invoice_direct', function ($join) {
+                $join->on('vouchers.invoice_client_id', '=', 'voucher_invoice_direct.id');
+            })
+            ->leftJoinSub($voucherInvoiceByPo, 'voucher_invoice', function ($join) {
+                $join->on('vouchers.client_po_id', '=', 'voucher_invoice.client_po_id');
             })
             ->leftJoin('accounts as voucher_account', 'vouchers.account_id', '=', 'voucher_account.id')
             ->leftJoin('cast_accounts as trans_cast_account', 'account_transactions.cast_account_id', '=', 'trans_cast_account.id')
@@ -341,7 +349,7 @@ class CastAccountsCrudController extends CrudController
                 'trans_account.code as trans_account_code',
                 'trans_account.name as trans_account_name',
                 'invoice_clients.invoice_number as direct_invoice_number',
-                'voucher_invoice.invoice_number as indirect_invoice_number'
+                DB::raw('COALESCE(voucher_invoice_direct.invoice_number, voucher_invoice.invoice_number) as indirect_invoice_number')
             ])
             ->where('account_transactions.cast_account_id', $id)
             ->where('account_transactions.is_first', 0);
@@ -2110,6 +2118,7 @@ class CastAccountsCrudController extends CrudController
                     $query->where(function ($q) use ($searchValue) {
                         $q->where('account_transactions.no_invoice', 'LIKE', "%{$searchValue}%")
                             ->orWhere('invoice_clients.invoice_number', 'LIKE', "%{$searchValue}%")
+                            ->orWhere('voucher_invoice_direct.invoice_number', 'LIKE', "%{$searchValue}%")
                             ->orWhere('voucher_invoice.invoice_number', 'LIKE', "%{$searchValue}%");
                     });
                 } elseif ($colName == 'status') {

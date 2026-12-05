@@ -44,9 +44,18 @@ class CastAccountRepository
 
     public function getTransactionQuery(int $id, ?string $year = null)
     {
-        $query = AccountTransaction::leftJoin('log_payments', function ($q) {
-            $q->on('account_transactions.id', 'log_payments.reference_id')
-                ->where('log_payments.reference_type', AccountTransaction::class);
+        $logPaymentsSub = DB::table('log_payments')
+            ->select(DB::raw('MAX(id) as id'), 'reference_id')
+            ->where('reference_type', AccountTransaction::class)
+            ->groupBy('reference_id');
+
+        $voucherInvoiceByPo = DB::table('invoice_clients')
+            ->select('client_po_id', DB::raw("GROUP_CONCAT(DISTINCT invoice_number ORDER BY id ASC SEPARATOR ', ') as invoice_number"))
+            ->whereNotNull('client_po_id')
+            ->groupBy('client_po_id');
+
+        $query = AccountTransaction::leftJoinSub($logPaymentsSub, 'log_payments', function ($q) {
+            $q->on('account_transactions.id', '=', 'log_payments.reference_id');
         })
             ->where('account_transactions.cast_account_id', $id)
             ->where('account_transactions.is_first', 0);
@@ -65,8 +74,12 @@ class CastAccountRepository
                 ->where('account_transactions.reference_type', 'App\\Models\\Voucher');
         });
 
-        $query->leftJoin('invoice_clients as voucher_invoice', function ($join) {
-            $join->on('vouchers.client_po_id', 'voucher_invoice.client_po_id');
+        $query->leftJoin('invoice_clients as voucher_invoice_direct', function ($join) {
+            $join->on('vouchers.invoice_client_id', '=', 'voucher_invoice_direct.id');
+        });
+
+        $query->leftJoinSub($voucherInvoiceByPo, 'voucher_invoice', function ($join) {
+            $join->on('vouchers.client_po_id', '=', 'voucher_invoice.client_po_id');
         });
 
         $query->leftJoin('accounts as voucher_account', 'vouchers.account_id', '=', 'voucher_account.id');
@@ -84,7 +97,7 @@ class CastAccountRepository
             'voucher_account.name as voucher_account_name',
             'trans_account.code as trans_account_code',
             'trans_account.name as trans_account_name',
-            'voucher_invoice.invoice_number as indirect_invoice_number'
+            DB::raw('COALESCE(voucher_invoice_direct.invoice_number, voucher_invoice.invoice_number) as indirect_invoice_number')
         ]);
 
         return $query;
