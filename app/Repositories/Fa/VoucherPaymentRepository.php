@@ -341,10 +341,6 @@ class VoucherPaymentRepository
     {
         $settings = Setting::first();
 
-        $a_p = DB::table('approvals')
-            ->select(DB::raw('MAX(id) as id'), 'model_type', 'model_id')
-            ->groupBy('model_type', 'model_id');
-
         $voucher_edit = DB::table('voucher_edit')
             ->select(DB::raw('MAX(id) as id'), 'voucher_id')
             ->groupBy('voucher_id');
@@ -355,11 +351,6 @@ class VoucherPaymentRepository
             ->leftJoinSub($voucher_edit, 've', function ($join) {
                 $join->on('ve.voucher_id', '=', 'vouchers.id');
             })
-            ->leftJoinSub($a_p, 'a_p', function ($join) {
-                $join->on('a_p.model_id', '=', 've.id')
-                    ->where('a_p.model_type', '=', DB::raw('"App\\\\Models\\\\VoucherEdit"'));
-            })
-            ->leftJoin('approvals', 'approvals.id', '=', 'a_p.id')
             ->leftJoin('spk', function ($join) {
                 $join->on('spk.id', '=', 'vouchers.reference_id')
                     ->where('vouchers.reference_type', '=', DB::raw('"App\\\\Models\\\\Spk"'));
@@ -368,9 +359,22 @@ class VoucherPaymentRepository
                 $join->on('purchase_orders.id', '=', 'vouchers.reference_id')
                     ->where('vouchers.reference_type', '=', DB::raw('"App\\\\Models\\\\PurchaseOrder"'));
             })
-            ->where(function ($query) {
-                $query->where('approvals.status', Approval::APPROVED);
-                    // ->orWhereNull('approvals.status');
+            ->whereExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('approvals')
+                    ->whereColumn('approvals.model_id', 've.id')
+                    ->where('approvals.model_type', \App\Models\VoucherEdit::class)
+                    ->where('approvals.status', Approval::APPROVED);
+            })
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('approvals')
+                    ->whereColumn('approvals.model_id', 've.id')
+                    ->where('approvals.model_type', \App\Models\VoucherEdit::class)
+                    ->where(function ($sub) {
+                        $sub->where('approvals.status', '!=', Approval::APPROVED)
+                            ->orWhereNull('approvals.status');
+                    });
             })
             ->where('vouchers.payment_status', 'BELUM BAYAR')
             ->whereNotExists(function ($q) {
