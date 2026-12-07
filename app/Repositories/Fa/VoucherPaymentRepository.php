@@ -377,11 +377,6 @@ class VoucherPaymentRepository
                     });
             })
             ->where('vouchers.payment_status', 'BELUM BAYAR')
-            ->whereNotExists(function ($q) {
-                $q->select(DB::raw(1))
-                    ->from('payment_vouchers')
-                    ->whereColumn('payment_vouchers.voucher_id', 'vouchers.id');
-            })
             ->select(DB::raw("
                 vouchers.*,
                 subkons.name as subkon_name,
