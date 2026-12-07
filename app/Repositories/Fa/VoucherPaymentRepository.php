@@ -223,6 +223,8 @@ class VoucherPaymentRepository
             ]);
         }
 
+        $query->where('vouchers.payment_status', 'BAYAR');
+
         if ($dto->type == 'export') {
             $objCopy = $this;
             $query->where(function ($query) use ($dto, $objCopy) {
