@@ -14,6 +14,8 @@ class DeviceStockData
         public float $sell_price,
         public float $buy_price,
         public ?string $currency_code = 'IDR',
+        public ?int $inventory_account_id = null,
+        public ?int $revenue_account_id = null,
     ) {}
 
     public static function fromRequest(Request $request): self
@@ -26,6 +28,8 @@ class DeviceStockData
             sell_price: (float) str_replace(',', '', $request->input('sell_price') ?? 0),
             buy_price: (float) str_replace(',', '', $request->input('buy_price') ?? 0),
             currency_code: $request->input('currency_code', 'IDR'),
+            inventory_account_id: $request->input('inventory_account_id') ? (int) $request->input('inventory_account_id') : null,
+            revenue_account_id: $request->input('revenue_account_id') ? (int) $request->input('revenue_account_id') : null,
         );
     }
 
@@ -39,6 +43,8 @@ class DeviceStockData
             'sell_price' => $this->sell_price,
             'buy_price' => $this->buy_price,
             'currency_code' => $this->currency_code,
+            'inventory_account_id' => $this->inventory_account_id,
+            'revenue_account_id' => $this->revenue_account_id,
         ];
     }
 }

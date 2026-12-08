@@ -56,6 +56,11 @@ class Account extends Model
     |--------------------------------------------------------------------------
     */
 
+    public function getCodeNameAttribute(): string
+    {
+        return trim(($this->code ? $this->code . ' - ' : '') . $this->name);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | MUTATORS

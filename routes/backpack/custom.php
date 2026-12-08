@@ -361,6 +361,7 @@ Route::group([
     Route::post('account/select2-account-child', [CastAccountsCrudController::class, 'account_child_select2']);
 
     Route::prefix('inventory')->group(function () {
+        Route::post('device-stock/select2-account', [DeviceStockCrudController::class, 'select2Account']);
         Route::crud('device-stock', 'DeviceStockCrudController');
         Route::post('device-stock/export-pdf', [DeviceStockCrudController::class, 'exportPdf']);
         Route::post('device-stock/export-excel', [DeviceStockCrudController::class, 'exportExcel']);

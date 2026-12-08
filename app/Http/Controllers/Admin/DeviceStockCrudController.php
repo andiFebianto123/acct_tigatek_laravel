@@ -10,6 +10,7 @@ use App\Http\Controllers\Operation\PermissionAccess;
 use App\Http\Exports\ExportExcel;
 use App\Http\Helpers\CustomHelper;
 use App\Http\Requests\DeviceStockRequest;
+use App\Models\Account;
 use App\Models\DeviceStock;
 use App\Models\DeviceStockCategory;
 use App\Repositories\DeviceStock\DeviceStockRepository;
@@ -153,6 +154,7 @@ class DeviceStockCrudController extends CrudController
     public function index()
     {
         $this->crud->hasAccessOrFail('list');
+        $this->crud->enableTabs();
         $this->crud->param_uri_export = "?export=1";
         $this->getComponent();
 
@@ -526,14 +528,33 @@ class DeviceStockCrudController extends CrudController
         }
     }
 
+    public function select2Account()
+    {
+        if (!$this->crud->hasAccess('create') && !$this->crud->hasAccess('update')) {
+            abort(403);
+        }
+
+        $search = request()->input('q');
+        $results = $this->repository->getSelect2Accounts($search);
+
+        return response()->json(['results' => $results]);
+    }
+
     protected function setupCreateOperation()
     {
         CRUD::setValidation(DeviceStockRequest::class);
+
+        $this->crud->enableTabs();
+        $this->crud->setTabsType('horizontal');
+
+        $tabItemInfo = trans('backpack::crud.device_stock.tab.item_info');
+        $tabAccount = trans('backpack::crud.device_stock.tab.account');
 
         CRUD::addField([
             'name' => 'name',
             'label' => trans('backpack::crud.device_stock.column.name'),
             'type' => 'text',
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -541,6 +562,7 @@ class DeviceStockCrudController extends CrudController
             'label' => trans('backpack::crud.device_stock.column.code'),
             'type' => 'text',
             'wrapper' => ['class' => 'form-group col-md-6'],
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -550,6 +572,7 @@ class DeviceStockCrudController extends CrudController
             'options'   => ['' => trans('backpack::crud.device_stock.placeholder_category')] + DeviceStockCategory::orderBy('name', 'ASC')->pluck('name', 'id')->toArray(),
             'wrapper'   => ['class' => 'form-group col-md-6'],
             'placeholder' => trans('backpack::crud.device_stock.column.category'),
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -565,6 +588,7 @@ class DeviceStockCrudController extends CrudController
             'wrapper'     => [
                 'class' => 'form-group col-md-6',
             ],
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -573,6 +597,7 @@ class DeviceStockCrudController extends CrudController
             'type' => 'number',
             'default' => 0,
             'wrapper' => ['class' => 'form-group col-md-6'],
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -590,7 +615,8 @@ class DeviceStockCrudController extends CrudController
             ],
             'attributes' => [
                 'placeholder' => '000.000',
-            ]
+            ],
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
@@ -608,12 +634,42 @@ class DeviceStockCrudController extends CrudController
             ],
             'attributes' => [
                 'placeholder' => '000.000',
-            ]
+            ],
+            'tab' => $tabItemInfo,
         ]);
 
         CRUD::addField([
             'name' => 'logic_device',
             'type' => 'logic_device',
+            'tab' => $tabItemInfo,
+        ]);
+
+        CRUD::addField([
+            'name' => 'inventory_account_id',
+            'label' => trans('backpack::crud.device_stock.column.inventory_account'),
+            'type' => 'select2_ajax_custom',
+            'entity' => 'inventoryAccount',
+            'model' => Account::class,
+            'attribute' => 'code_name',
+            'data_source' => backpack_url('inventory/device-stock/select2-account'),
+            'minimum_input_length' => 0,
+            'placeholder' => trans('backpack::crud.device_stock.placeholder_inventory_account'),
+            'wrapper' => ['class' => 'form-group col-md-12'],
+            'tab' => $tabAccount,
+        ]);
+
+        CRUD::addField([
+            'name' => 'revenue_account_id',
+            'label' => trans('backpack::crud.device_stock.column.revenue_account'),
+            'type' => 'select2_ajax_custom',
+            'entity' => 'revenueAccount',
+            'model' => Account::class,
+            'attribute' => 'code_name',
+            'data_source' => backpack_url('inventory/device-stock/select2-account'),
+            'minimum_input_length' => 0,
+            'placeholder' => trans('backpack::crud.device_stock.placeholder_revenue_account'),
+            'wrapper' => ['class' => 'form-group col-md-12'],
+            'tab' => $tabAccount,
         ]);
     }
 
@@ -647,6 +703,7 @@ class DeviceStockCrudController extends CrudController
     protected function setupShowOperation()
     {
         $this->setupCreateOperation();
+        $this->crud->disableTabs();
         CRUD::field('logic_device')->remove();
 
         $this->crud->removeColumn('row_number');
@@ -716,6 +773,24 @@ class DeviceStockCrudController extends CrudController
             'type'  => 'closure',
             'function' => function ($entry) {
                 return CustomHelper::formatCurrency($entry->buy_price, $entry->currency_code ?? 'IDR');
+            },
+        ]);
+
+        CRUD::column([
+            'label' => trans('backpack::crud.device_stock.column.inventory_account'),
+            'name' => 'inventory_account_id',
+            'type' => 'closure',
+            'function' => function ($entry) {
+                return $entry->inventoryAccount?->code_name ?? '-';
+            },
+        ]);
+
+        CRUD::column([
+            'label' => trans('backpack::crud.device_stock.column.revenue_account'),
+            'name' => 'revenue_account_id',
+            'type' => 'closure',
+            'function' => function ($entry) {
+                return $entry->revenueAccount?->code_name ?? '-';
             },
         ]);
 

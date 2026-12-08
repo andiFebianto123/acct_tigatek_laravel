@@ -294,6 +294,12 @@ return [
         'title_header' => 'Stock Items',
         'export_title' => 'Stock Items Report',
         'placeholder_category' => 'Select/Add New Category',
+        'placeholder_inventory_account' => 'Select Inventory Account',
+        'placeholder_revenue_account' => 'Select Revenue Account',
+        'tab' => [
+            'item_info' => 'Item Info',
+            'account' => 'Account',
+        ],
         'info_header' => 'Device Stock Information',
         'modal_title' => 'Device Stock Data',
         'no_data' => 'No device stock data available.',
@@ -315,6 +321,8 @@ return [
             'buy_price' => 'Buying Price',
             'latest_sell_price' => 'Latest Selling Price',
             'total_sell_nominal' => 'Total Nominal Sales',
+            'inventory_account' => 'Inventory Account',
+            'revenue_account' => 'Revenue Account',
         ],
     ],
     'company' => [

@@ -151,9 +151,11 @@ class InvoiceClientService
 
             $this->saveDetails($invoice, $dto->invoice_client_details);
 
-            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada
+            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada, atau konsumsi FIFO langsung untuk Persediaan tanpa Surat Jalan
             if ($dto->delivery_note_id) {
                 $this->processDeliveryNoteReconciliation($invoice, $dto);
+            } elseif ($invoice->type_device === DeviceStock::class) {
+                $this->consumeFifoStock($invoice);
             }
 
             // Jika invoice berasal dari recurring billing notification, majukan reminder ke siklus berikutnya
@@ -319,15 +321,25 @@ class InvoiceClientService
             // Revert mutasi stok FIFO invoice lama sebelum simpan detail baru
             $this->revertFifoStock($invoice);
 
+            $hadDeviceStockDetails = InvoiceClientDetail::where('invoice_client_id', $id)
+                ->whereNotNull('device_stock_id')
+                ->exists();
+
             InvoiceClientDetail::where('invoice_client_id', $id)->delete();
             $this->saveDetails($invoice, $dto->invoice_client_details);
 
-            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada
+            $hasDeviceStockDetails = InvoiceClientDetail::where('invoice_client_id', $id)
+                ->whereNotNull('device_stock_id')
+                ->exists();
+
+            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada, atau konsumsi FIFO langsung untuk Persediaan tanpa Surat Jalan
             if ($dto->delivery_note_id) {
                 $this->processDeliveryNoteReconciliation($invoice, $dto);
+            } elseif ($invoice->type_device === DeviceStock::class) {
+                $this->consumeFifoStock($invoice);
             }
 
-            if ($invoice->wasChanged([
+            if ($hadDeviceStockDetails || $hasDeviceStockDetails || $invoice->wasChanged([
                 'price_total_exclude_ppn',
                 'price_total_include_ppn',
                 'tax_ppn',
@@ -740,7 +752,7 @@ class InvoiceClientService
 
         // Jaring Pengaman / Fallback HPP: jika sisa kuantitas belum teralokasi dari layer FIFO
         if ($qtyRemaining > 0) {
-            $fallbackBuyPriceBase = (float) ($masterStock->buy_price_base ?? 0);
+            $fallbackBuyPriceBase = $this->resolveFallbackBuyPriceBase($masterStock);
             $fallbackLayer = DeviceStockHistory::firstOrCreate(
                 [
                     'device_stock_id' => $masterStock->id,
@@ -1046,7 +1058,7 @@ class InvoiceClientService
 
         // Jaring Pengaman / Fallback HPP: jika sisa kuantitas belum teralokasi dari layer FIFO
         if ($qtyRemaining > 0) {
-            $fallbackBuyPriceBase = (float) ($masterStock->buy_price_base ?? 0);
+            $fallbackBuyPriceBase = $this->resolveFallbackBuyPriceBase($masterStock);
             $fallbackLayer = DeviceStockHistory::firstOrCreate(
                 [
                     'device_stock_id' => $masterStock->id,
@@ -1083,6 +1095,31 @@ class InvoiceClientService
         $masterStock->save();
 
         return $totalCogsBase;
+    }
+
+    /**
+     * Resolve harga beli base IDR untuk fallback layer FIFO data barang lama.
+     */
+    private function resolveFallbackBuyPriceBase(DeviceStock $masterStock): float
+    {
+        $buyPriceBase = (float) ($masterStock->buy_price_base ?? 0);
+        if ($buyPriceBase > 0) {
+            return $buyPriceBase;
+        }
+
+        $buyPrice = (float) ($masterStock->buy_price ?? 0);
+        if ($buyPrice <= 0) {
+            return 0.0;
+        }
+
+        $stockRate = (float) ($masterStock->exchange_rate ?? 0);
+        if ($stockRate <= 0) {
+            $stockRate = (($masterStock->currency_code ?? 'IDR') === 'USD')
+                ? (float) (\App\Models\Setting::first()?->usd_rate ?? 16000)
+                : 1.0;
+        }
+
+        return round($buyPrice * $stockRate, 4);
     }
 
     /**

@@ -346,6 +346,12 @@ return [
         'title_header' => 'Stok Barang',
         'export_title' => 'Laporan Stok Barang',
         'placeholder_category' => 'Pilih/Tambah Kategori Baru',
+        'placeholder_inventory_account' => 'Pilih Akun Persediaan',
+        'placeholder_revenue_account' => 'Pilih Akun Pendapatan',
+        'tab' => [
+            'item_info' => 'Info Barang',
+            'account' => 'Akun',
+        ],
         'info_header' => 'Informasi Stok Barang (Device Stocks)',
         'modal_title' => 'Data Stok Barang (Device Stocks)',
         'no_data' => 'Belum ada data stok barang.',
@@ -367,6 +373,8 @@ return [
             'buy_price' => 'Harga Beli',
             'latest_sell_price' => 'Harga Jual Terbaru',
             'total_sell_nominal' => 'Total Nominal Jual',
+            'inventory_account' => 'Akun Persediaan',
+            'revenue_account' => 'Akun Pendapatan',
         ],
     ],
     'company' => [

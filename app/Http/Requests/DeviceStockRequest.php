@@ -33,6 +33,8 @@ class DeviceStockRequest extends FormRequest
             'sell_price' => 'required|string',
             'buy_price' => 'required|string',
             'currency_code' => 'nullable|string|in:IDR,USD',
+            'inventory_account_id' => 'required|integer|exists:accounts,id',
+            'revenue_account_id' => 'required|integer|exists:accounts,id',
         ];
     }
 
@@ -44,12 +46,14 @@ class DeviceStockRequest extends FormRequest
     public function attributes()
     {
         return [
-            'name' => 'Nama Barang',
-            'code' => 'Kode Barang',
-            'category_id' => 'Kategori',
-            'qty' => 'Quantity',
-            'sell_price' => 'Harga Jual',
-            'buy_price' => 'Harga Beli',
+            'name' => trans('backpack::crud.device_stock.column.name'),
+            'code' => trans('backpack::crud.device_stock.column.code'),
+            'category_id' => trans('backpack::crud.device_stock.column.category'),
+            'qty' => trans('backpack::crud.device_stock.column.qty'),
+            'sell_price' => trans('backpack::crud.device_stock.column.sell_price'),
+            'buy_price' => trans('backpack::crud.device_stock.column.buy_price'),
+            'inventory_account_id' => trans('backpack::crud.device_stock.column.inventory_account'),
+            'revenue_account_id' => trans('backpack::crud.device_stock.column.revenue_account'),
         ];
     }
 }

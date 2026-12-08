@@ -811,38 +811,159 @@ class CustomVoid
         $currency_code = $invoice->currency_code ?? 'IDR';
         $exchange_rate = (float) ($invoice->exchange_rate ?? 1.0);
 
-        // masuk pendapatan
-        $revenue = Account::where('code', CustomHelper::getAccountMapping('REVENUE_INVOICE'))->first();
-        if ($revenue) {
-            $debit = (float) $invoice->price_total_exclude_ppn;
-            $trans_1 = CustomHelper::updateOrCreateJournalEntry([
-                'account_id' => $revenue->id,
-                'reference_id' => $invoice->id,
-                'reference_type' => InvoiceClient::class,
-                'description' => "Pendapatan invoice " . $invoice->invoice_number,
-                'date' => Carbon::now(),
-                'currency_code' => $currency_code,
-                'exchange_rate' => $exchange_rate,
-                'debit' => $debit,
-                'credit' => 0,
-                'debit_base' => $debit * $exchange_rate,
-                'credit_base' => 0,
-            ], [
-                'account_id' => $revenue->id,
-                'reference_id' => $invoice->id,
-                'reference_type' => InvoiceClient::class,
-            ]);
-            $log_payment[] = [
-                'id' => $trans_1->id,
-                'account_id' => $revenue->id,
-                'reference_id' => $invoice->id,
-                'reference_type' => InvoiceClient::class,
-                'description' => "Pendapatan invoice " . $invoice->invoice_number,
-                'date' => Carbon::now(),
-                'debit' => $debit,
-                'credit' => 0,
-                'type' => JournalEntry::class,
-            ];
+        // Kelompokkan nominal item berdasarkan akun pendapatan & akun persediaan dari master DeviceStock
+        $details = $invoice->invoice_client_details()->with('deviceStock')->get();
+        $revenueByAccount = [];
+        $inventoryByAccount = [];
+        $defaultRevenueFromItems = 0.0;
+        $hasStockRevenueMapping = false;
+
+        foreach ($details as $detail) {
+            $itemNominal = (float) $detail->price * (int) ($detail->qty ?: 1);
+            if ($itemNominal <= 0) {
+                continue;
+            }
+
+            $stock = $detail->deviceStock;
+            if ($stock && $stock->revenue_account_id) {
+                $revAccountId = (int) $stock->revenue_account_id;
+                $revenueByAccount[$revAccountId] = ($revenueByAccount[$revAccountId] ?? 0.0) + $itemNominal;
+                $hasStockRevenueMapping = true;
+            } else {
+                $defaultRevenueFromItems += $itemNominal;
+            }
+
+            if ($stock && $stock->inventory_account_id) {
+                $invAccountId = (int) $stock->inventory_account_id;
+                $inventoryByAccount[$invAccountId] = ($inventoryByAccount[$invAccountId] ?? 0.0) + $itemNominal;
+            }
+        }
+
+        // 1. Masuk Pendapatan (per akun pendapatan barang jika diset, atau fallback ke akun pendapatan default 40101)
+        if ($hasStockRevenueMapping) {
+            foreach ($revenueByAccount as $revAccountId => $revAmount) {
+                $revAccount = Account::find($revAccountId);
+                if ($revAccount && $revAmount > 0) {
+                    $transRev = CustomHelper::insertJournalEntry([
+                        'account_id' => $revAccount->id,
+                        'reference_id' => $invoice->id,
+                        'reference_type' => InvoiceClient::class,
+                        'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                        'date' => Carbon::now(),
+                        'currency_code' => $currency_code,
+                        'exchange_rate' => $exchange_rate,
+                        'debit' => $revAmount,
+                        'credit' => 0,
+                        'debit_base' => $revAmount * $exchange_rate,
+                        'credit_base' => 0,
+                    ]);
+                    $log_payment[] = [
+                        'id' => $transRev->id,
+                        'account_id' => $revAccount->id,
+                        'reference_id' => $invoice->id,
+                        'reference_type' => InvoiceClient::class,
+                        'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                        'date' => Carbon::now(),
+                        'debit' => $revAmount,
+                        'credit' => 0,
+                        'type' => JournalEntry::class,
+                    ];
+                }
+            }
+
+            if ($defaultRevenueFromItems > 0) {
+                $defaultRevenue = Account::where('code', CustomHelper::getAccountMapping('REVENUE_INVOICE'))->first();
+                if ($defaultRevenue) {
+                    $transDefaultRev = CustomHelper::insertJournalEntry([
+                        'account_id' => $defaultRevenue->id,
+                        'reference_id' => $invoice->id,
+                        'reference_type' => InvoiceClient::class,
+                        'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                        'date' => Carbon::now(),
+                        'currency_code' => $currency_code,
+                        'exchange_rate' => $exchange_rate,
+                        'debit' => $defaultRevenueFromItems,
+                        'credit' => 0,
+                        'debit_base' => $defaultRevenueFromItems * $exchange_rate,
+                        'credit_base' => 0,
+                    ]);
+                    $log_payment[] = [
+                        'id' => $transDefaultRev->id,
+                        'account_id' => $defaultRevenue->id,
+                        'reference_id' => $invoice->id,
+                        'reference_type' => InvoiceClient::class,
+                        'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                        'date' => Carbon::now(),
+                        'debit' => $defaultRevenueFromItems,
+                        'credit' => 0,
+                        'type' => JournalEntry::class,
+                    ];
+                }
+            }
+        } else {
+            $revenue = Account::where('code', CustomHelper::getAccountMapping('REVENUE_INVOICE'))->first();
+            if ($revenue) {
+                $debit = (float) $invoice->price_total_exclude_ppn;
+                $trans_1 = CustomHelper::updateOrCreateJournalEntry([
+                    'account_id' => $revenue->id,
+                    'reference_id' => $invoice->id,
+                    'reference_type' => InvoiceClient::class,
+                    'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                    'date' => Carbon::now(),
+                    'currency_code' => $currency_code,
+                    'exchange_rate' => $exchange_rate,
+                    'debit' => $debit,
+                    'credit' => 0,
+                    'debit_base' => $debit * $exchange_rate,
+                    'credit_base' => 0,
+                ], [
+                    'account_id' => $revenue->id,
+                    'reference_id' => $invoice->id,
+                    'reference_type' => InvoiceClient::class,
+                ]);
+                $log_payment[] = [
+                    'id' => $trans_1->id,
+                    'account_id' => $revenue->id,
+                    'reference_id' => $invoice->id,
+                    'reference_type' => InvoiceClient::class,
+                    'description' => "Pendapatan invoice " . $invoice->invoice_number,
+                    'date' => Carbon::now(),
+                    'debit' => $debit,
+                    'credit' => 0,
+                    'type' => JournalEntry::class,
+                ];
+            }
+        }
+
+        // 2. Pengurangan Akun Persediaan berdasarkan nominal item (qty * price) dari masing-masing barang
+        foreach ($inventoryByAccount as $invAccountId => $invAmount) {
+            $invAccount = Account::find($invAccountId);
+            if ($invAccount && $invAmount > 0) {
+                $transInv = CustomHelper::insertJournalEntry([
+                    'account_id' => $invAccount->id,
+                    'reference_id' => $invoice->id,
+                    'reference_type' => InvoiceClient::class,
+                    'description' => "Pengurangan persediaan invoice " . $invoice->invoice_number,
+                    'date' => Carbon::now(),
+                    'currency_code' => $currency_code,
+                    'exchange_rate' => $exchange_rate,
+                    'debit' => 0,
+                    'credit' => $invAmount,
+                    'debit_base' => 0,
+                    'credit_base' => $invAmount * $exchange_rate,
+                ]);
+                $log_payment[] = [
+                    'id' => $transInv->id,
+                    'account_id' => $invAccount->id,
+                    'reference_id' => $invoice->id,
+                    'reference_type' => InvoiceClient::class,
+                    'description' => "Pengurangan persediaan invoice " . $invoice->invoice_number,
+                    'date' => Carbon::now(),
+                    'debit' => 0,
+                    'credit' => $invAmount,
+                    'type' => JournalEntry::class,
+                ];
+            }
         }
 
 

@@ -28,4 +28,14 @@ class DeviceStock extends Model
     {
         return $this->hasMany(DeviceStockMutation::class, 'device_stock_id');
     }
+
+    public function inventoryAccount()
+    {
+        return $this->belongsTo(Account::class, 'inventory_account_id');
+    }
+
+    public function revenueAccount()
+    {
+        return $this->belongsTo(Account::class, 'revenue_account_id');
+    }
 }

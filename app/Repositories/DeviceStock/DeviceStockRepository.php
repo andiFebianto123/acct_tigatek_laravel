@@ -2,6 +2,7 @@
 
 namespace App\Repositories\DeviceStock;
 
+use App\Models\Account;
 use App\Models\DeviceStock;
 use App\DTOs\DeviceStock\DeviceStockFilterData;
 use Illuminate\Database\Eloquent\Builder;
@@ -94,5 +95,33 @@ class DeviceStockRepository
     {
         $filters = DeviceStockFilterData::fromRequest($request);
         return $this->getFilteredData($filters);
+    }
+
+    /**
+     * Get accounts formatted for Select2 AJAX (code - name).
+     */
+    public function getSelect2Accounts(?string $search = null): array
+    {
+        $query = Account::select(['id', 'code', 'name']);
+
+        if ($search !== null && trim($search) !== '') {
+            $term = trim($search);
+            $query->where(function ($q) use ($term) {
+                $q->where('code', 'LIKE', "%{$term}%")
+                    ->orWhere('name', 'LIKE', "%{$term}%");
+            });
+        }
+
+        $dataset = $query->orderBy('code', 'ASC')->paginate(20);
+
+        $results = [];
+        foreach ($dataset as $item) {
+            $results[] = [
+                'id' => $item->id,
+                'text' => $item->code_name,
+            ];
+        }
+
+        return $results;
     }
 }

@@ -221,7 +221,7 @@ class DeliveryNoteService
 
         // Jaring Pengaman / Fallback HPP: jika sisa kuantitas belum teralokasi dari layer FIFO (misal data barang tanpa PO/history)
         if ($qtyRemaining > 0) {
-            $fallbackBuyPriceBase = (float) ($masterStock->buy_price_base ?? 0);
+            $fallbackBuyPriceBase = $this->resolveFallbackBuyPriceBase($masterStock);
 
             $fallbackLayer = DeviceStockHistory::firstOrCreate(
                 [
@@ -311,5 +311,30 @@ class DeliveryNoteService
             'crudTable-filter_delivery_note_plugin_load' => true,
             "crudTable-delivery_note_{$suffix}" => true,
         ];
+    }
+
+    /**
+     * Resolve harga beli base IDR untuk fallback layer FIFO data barang lama.
+     */
+    private function resolveFallbackBuyPriceBase(DeviceStock $masterStock): float
+    {
+        $buyPriceBase = (float) ($masterStock->buy_price_base ?? 0);
+        if ($buyPriceBase > 0) {
+            return $buyPriceBase;
+        }
+
+        $buyPrice = (float) ($masterStock->buy_price ?? 0);
+        if ($buyPrice <= 0) {
+            return 0.0;
+        }
+
+        $stockRate = (float) ($masterStock->exchange_rate ?? 0);
+        if ($stockRate <= 0) {
+            $stockRate = (($masterStock->currency_code ?? 'IDR') === 'USD')
+                ? (float) (\App\Models\Setting::first()?->usd_rate ?? 16000)
+                : 1.0;
+        }
+
+        return round($buyPrice * $stockRate, 4);
     }
 }
