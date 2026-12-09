@@ -1364,8 +1364,8 @@ class CustomVoid
         $exchange_rate = (float) ($invoice->exchange_rate ?? 1.0);
 
         if ($discount_pph > 0) {
-            // Default to PPh 23 (50306) as it's common for client invoices
-            $pph_account = Account::where('code', CustomHelper::getAccountMapping('PPH_OMZET'))->first();
+            // Default to PPh 23 Client (10204) for client invoices
+            $pph_account = Account::where('code', CustomHelper::getAccountMapping('PPH_23_CLIENT'))->first();
 
             // Also handle Unifikasi if needed, but since it's simplified, 
             // we consolidate into one entry for the main PPh account.

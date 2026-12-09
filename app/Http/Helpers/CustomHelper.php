@@ -32,6 +32,7 @@ class CustomHelper
             // Assets & Accounts Receivable
             'RECEIVABLES_INVOICE' => '10201',
             'PPN_MASUKAN' => '10203',
+            'PPH_23_CLIENT' => '10204',
 
             // Liabilities & Taxes
             'DEBT_VOUCHER' => '20101',
