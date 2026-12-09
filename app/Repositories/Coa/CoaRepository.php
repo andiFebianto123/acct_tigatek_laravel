@@ -106,9 +106,10 @@ class CoaRepository
 
     public function getLedgerQuery(Account $account, ?string $startDate, ?string $endDate)
     {
-        $query = \App\Models\JournalEntry::whereHas('account', function ($q) use ($account) {
-            $q->where('code', 'LIKE', $account->code . '%');
-        });
+        $query = \App\Models\JournalEntry::withLedgerReferences()
+            ->whereHas('account', function ($q) use ($account) {
+                $q->where('code', 'LIKE', $account->code . '%');
+            });
 
         if ($startDate && $endDate) {
             $query->whereBetween('date', [$startDate, $endDate]);

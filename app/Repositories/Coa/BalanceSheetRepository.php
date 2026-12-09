@@ -114,9 +114,10 @@ class BalanceSheetRepository
         $startDate = $filter->startDate;
         $endDate = $filter->endDate;
 
-        $query = JournalEntry::whereHas('account', function ($q) use ($account) {
-            $q->where('code', 'LIKE', $account->code . '%');
-        });
+        $query = JournalEntry::withLedgerReferences()
+            ->whereHas('account', function ($q) use ($account) {
+                $q->where('code', 'LIKE', $account->code . '%');
+            });
 
         return $query;
     }

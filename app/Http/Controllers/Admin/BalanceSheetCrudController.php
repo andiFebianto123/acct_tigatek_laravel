@@ -661,11 +661,7 @@ class BalanceSheetCrudController extends CrudController
 
         // Search
         if ($search = request()->input('search.value')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('description', 'LIKE', "%$search%")
-                    ->orWhere('debit', 'LIKE', "%$search%")
-                    ->orWhere('credit', 'LIKE', "%$search%");
-            });
+            $query->searchLedger($search);
         }
 
         $total_filtered = $query->count();
@@ -693,7 +689,7 @@ class BalanceSheetCrudController extends CrudController
             $cumulative_balance += ($debitVal - $creditVal);
             $data[] = [
                 'date' => Carbon::parse($entry->date)->translatedFormat('d/m/Y'),
-                'description' => $entry->description,
+                'description' => e($entry->ledger_description),
                 'debit' => CustomHelper::formatCurrency($debitVal, $accCurrency),
                 'credit' => CustomHelper::formatCurrency($creditVal, $accCurrency),
                 'balance' => CustomHelper::formatCurrency($cumulative_balance, $accCurrency),
@@ -737,7 +733,7 @@ class BalanceSheetCrudController extends CrudController
             $cumulative_balance += ($debitVal - $creditVal);
             $data[] = [
                 Carbon::parse($entry->date)->translatedFormat('d/m/Y'),
-                $entry->description,
+                $entry->ledger_description,
                 CustomHelper::formatCurrency($debitVal, $accCurrency),
                 CustomHelper::formatCurrency($creditVal, $accCurrency),
                 CustomHelper::formatCurrency($cumulative_balance, $accCurrency),
@@ -805,7 +801,7 @@ class BalanceSheetCrudController extends CrudController
             $cumulative_balance += ($entry->debit - $entry->credit);
             $data[] = [
                 Carbon::parse($entry->date)->format('d/m/Y'),
-                $entry->description,
+                $entry->ledger_description,
                 $entry->debit,
                 $entry->credit,
                 $cumulative_balance,
