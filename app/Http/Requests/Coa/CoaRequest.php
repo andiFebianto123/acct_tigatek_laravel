@@ -30,7 +30,7 @@ class CoaRequest extends FormRequest
         
         $rules = [
             'code' => 'required|min:3|max:20|unique:accounts,code,' . $id,
-            'name' => 'required|max:100|unique:accounts,name,' . $id,
+            'name' => 'required|max:100',
             'balance' => 'required|numeric|min:0',
         ];
 

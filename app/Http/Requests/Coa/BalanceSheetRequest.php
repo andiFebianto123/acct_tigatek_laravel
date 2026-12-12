@@ -20,7 +20,7 @@ class BalanceSheetRequest extends FormRequest
 
         $rules = [
             'type' => 'required',
-            'name' => 'required|max:100|unique:accounts,name,' . $id,
+            'name' => 'required|max:100',
             'date' => 'required',
         ];
 
