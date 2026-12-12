@@ -657,6 +657,7 @@ class CastAccountsCrudController extends CrudController
             'bank_branch' => 'nullable|string|max:100',
             'swift_code' => 'nullable|string|max:20',
             'address' => 'nullable|string|max:255',
+            'informations' => 'nullable',
         ];
     }
 
@@ -1457,6 +1458,18 @@ class CastAccountsCrudController extends CrudController
                         'placeholder' => trans('backpack::crud.cash_account.field.address.placeholder'),
                         'rows' => 3,
                     ]
+                ]);
+
+                CRUD::field([
+                    'label'     => trans('backpack::crud.cash_account.field.additional_information.label'),
+                    'type'      => 'checklist-custom',
+                    'name'      => 'informations',
+                    'entity'    => 'informations',
+                    'attribute' => 'name',
+                    'pivot'     => true,
+                    'wrapper'   => [
+                        'class' => 'form-group col-md-12',
+                    ],
                 ]);
                 return;
             } else if ($request->type == 'transaction') {

@@ -13,10 +13,20 @@ class CastAccountDetailsData
         public readonly ?string $bank_branch = null,
         public readonly ?string $swift_code = null,
         public readonly ?string $address = null,
+        public readonly ?array $informations = null,
     ) {}
 
     public static function fromRequest(Request $request): self
     {
+        $informations = null;
+        if ($request->has('informations')) {
+            $rawInformations = $request->informations;
+            if (is_string($rawInformations)) {
+                $rawInformations = json_decode($rawInformations, true) ?? [];
+            }
+            $informations = is_array($rawInformations) ? $rawInformations : [];
+        }
+
         return new self(
             name: $request->name,
             bank_name: $request->bank_name,
@@ -24,6 +34,7 @@ class CastAccountDetailsData
             bank_branch: $request->bank_branch,
             swift_code: $request->swift_code,
             address: $request->address,
+            informations: $informations,
         );
     }
 

@@ -98,6 +98,11 @@ class CastAccountService
         return DB::transaction(function () use ($id, $data) {
             $castAccount = CastAccount::findOrFail($id);
             $castAccount->update($data->toArray());
+
+            if ($data->informations !== null) {
+                $castAccount->informations()->sync($data->informations);
+            }
+
             return $castAccount;
         });
     }
