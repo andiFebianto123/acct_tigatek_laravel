@@ -31,7 +31,7 @@ class RegenerateInvoiceJournals extends Command
      *
      * @var string
      */
-    protected $description = 'Regenerate jurnal CREATE_INVOICE untuk invoice dengan item persediaan agar menggunakan revenue_account_id, inventory_account_id, dan akun PPh terbaru.';
+    protected $description = 'Regenerate jurnal CREATE_INVOICE untuk invoice dengan item persediaan agar menggunakan revenue_account_id dan akun PPh terbaru tanpa mengubah jurnal akun persediaan.';
 
     /**
      * Execute the console command.
@@ -47,7 +47,7 @@ class RegenerateInvoiceJournals extends Command
         if ($isDryRun) {
             $this->warn('=== MODE SIMULASI (--dry-run): Tidak ada data yang ditulis ke database ===');
         } else {
-            $this->info('Memulai regenerate jurnal CREATE_INVOICE...');
+            $this->info('Memulai regenerate jurnal CREATE_INVOICE (akun persediaan dipertahankan)...');
         }
 
         $defaultRevenueCode = CustomHelper::getAccountMapping('REVENUE_INVOICE') ?? '40101';
@@ -106,34 +106,35 @@ class RegenerateInvoiceJournals extends Command
                     ->sort()
                     ->implode(', ') ?: '-';
 
-                // Ambil breakdown akun pendapatan & persediaan baru dari item detail
+                // Ambil breakdown akun pendapatan baru & daftar akun persediaan yang wajib dipertahankan
                 $newRevenueCodes = [];
-                $newInventoryCodes = [];
-                $hasAnyMapping = false;
+                $inventoryAccountIds = [];
+                $hasRevenueMapping = false;
 
                 foreach ($invoice->invoice_client_details as $detail) {
+                    $stock = $detail->deviceStock;
+                    if ($stock && $stock->inventory_account_id) {
+                        $inventoryAccountIds[] = (int) $stock->inventory_account_id;
+                    }
+
                     $itemNominal = (float) $detail->price * (int) ($detail->qty ?: 1);
                     if ($itemNominal <= 0) {
                         continue;
                     }
 
-                    $stock = $detail->deviceStock;
                     if ($stock && $stock->revenue_account_id) {
                         $newRevenueCodes[] = $stock->revenueAccount?->code ?? ('ID:' . $stock->revenue_account_id);
-                        $hasAnyMapping = true;
+                        $hasRevenueMapping = true;
                     } else {
                         $newRevenueCodes[] = $defaultRevenueCode . '*';
                     }
-
-                    if ($stock && $stock->inventory_account_id) {
-                        $newInventoryCodes[] = $stock->inventoryAccount?->code ?? ('ID:' . $stock->inventory_account_id);
-                    }
                 }
 
+                $inventoryAccountIds = array_values(array_unique($inventoryAccountIds));
                 $newRevenueCodes = array_values(array_unique($newRevenueCodes));
-                $newInventoryCodes = array_values(array_unique($newInventoryCodes));
 
-                if (!$hasAnyMapping && empty($newInventoryCodes)) {
+                // Jika tidak ada item dengan revenue_account_id baru, tidak perlu diproses
+                if (!$hasRevenueMapping) {
                     $skippedCount++;
                     $rows[] = [
                         $invoice->id,
@@ -142,7 +143,7 @@ class RegenerateInvoiceJournals extends Command
                         $invoice->currency_code ?? 'IDR',
                         $oldAccountCodes,
                         $defaultRevenueCode . ' (fallback)',
-                        '-',
+                        'DIPERTAHANKAN',
                         'SKIP (Tidak ada mapping)',
                     ];
                     continue;
@@ -151,17 +152,30 @@ class RegenerateInvoiceJournals extends Command
                 // Tentukan tanggal jurnal lama yang ingin dipertahankan
                 $originalDate = $this->resolveOriginalJournalDate($invoice, $defaultRevenueAccount?->id);
 
+                // Daftar jurnal akun persediaan yang sudah ada (tidak boleh disentuh / diubah / dihapus)
+                $preservedInventoryJournals = !empty($inventoryAccountIds)
+                    ? $oldJournals->whereIn('account_id', $inventoryAccountIds)->values()
+                    : collect();
+                $preservedInventoryIds = $preservedInventoryJournals->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+                $invLabel = $preservedInventoryJournals->isNotEmpty()
+                    ? 'TETAP (' . $preservedInventoryJournals->pluck('account.code')->unique()->implode(', ') . ')'
+                    : 'TIDAK DISENTUH';
+
                 if (!$isDryRun) {
-                    // 1. Rollback jurnal CREATE_INVOICE lama (beserta snapshot LogPayment)
-                    CustomVoid::rollbackPayment(InvoiceClient::class, $invoice->id, 'CREATE_INVOICE');
+                    // 1. Rollback jurnal CREATE_INVOICE lama KECUALI jurnal akun persediaan
+                    $preservedSnapshots = $this->rollbackExceptInventory($invoice->id, $preservedInventoryIds);
 
                     // 2. Regenerate jurnal CREATE_INVOICE dengan aturan & mapping terbaru
                     $invoice->refresh();
                     CustomVoid::invoiceCreate($invoice);
 
-                    // 3. Kembalikan tanggal jurnal asli jika diminta
+                    // 3. Hapus jurnal akun persediaan baru hasil invoiceCreate() agar tidak menimpa / menambah nilai persediaan
+                    $this->cleanupNewInventoryJournals($invoice->id, $inventoryAccountIds, $preservedInventoryIds, $preservedSnapshots);
+
+                    // 4. Kembalikan tanggal jurnal asli hanya pada jurnal non-persediaan yang baru dibuat
                     if ($keepDate && $originalDate) {
-                        $this->restoreJournalDates($invoice->id, $originalDate);
+                        $this->restoreJournalDates($invoice->id, $originalDate, $preservedInventoryIds);
                     }
                 }
 
@@ -173,7 +187,7 @@ class RegenerateInvoiceJournals extends Command
                     $invoice->currency_code ?? 'IDR',
                     $oldAccountCodes,
                     implode(', ', $newRevenueCodes) ?: '-',
-                    implode(', ', $newInventoryCodes) ?: '-',
+                    $invLabel,
                     $isDryRun ? 'SIMULATE' : 'REGENERATED',
                 ];
             }
@@ -183,15 +197,13 @@ class RegenerateInvoiceJournals extends Command
             }
 
             $this->table(
-                ['ID', 'No Invoice', 'Tanggal Jurnal', 'Curr', 'Akun Lama', 'Akun Pendapatan Baru', 'Akun Persediaan', 'Status'],
+                ['ID', 'No Invoice', 'Tanggal Jurnal', 'Curr', 'Akun Lama', 'Akun Pendapatan Baru', 'Jurnal Persediaan', 'Status'],
                 $rows
             );
 
             $this->newLine();
             $this->info(($isDryRun ? '[DRY-RUN] ' : '') . "Selesai! Diproses: {$processedCount}, Dilewati: {$skippedCount}, Total: " . $invoices->count());
-            if ($keepDate) {
-                $this->comment('Catatan: Tanggal jurnal lama dipertahankan (--keep-date=1). Tanda * berarti item tanpa revenue_account_id (fallback ke ' . $defaultRevenueCode . ').');
-            }
+            $this->comment('Catatan: Nilai & ID jurnal akun persediaan tidak diubah sama sekali. Tanda * berarti item tanpa revenue_account_id (fallback ke ' . $defaultRevenueCode . ').');
 
             return self::SUCCESS;
         } catch (\Throwable $e) {
@@ -206,6 +218,116 @@ class RegenerateInvoiceJournals extends Command
 
             return self::FAILURE;
         }
+    }
+
+    /**
+     * Rollback snapshot CREATE_INVOICE lama sambil mempertahankan jurnal akun persediaan yang sudah ada.
+     *
+     * @param array<int, int> $preservedInventoryIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function rollbackExceptInventory(int $invoiceId, array $preservedInventoryIds): array
+    {
+        $preservedSnapshots = [];
+
+        $logs = LogPayment::where('reference_type', InvoiceClient::class)
+            ->where('reference_id', $invoiceId)
+            ->where('name', 'CREATE_INVOICE')
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($logs as $pay) {
+            $snapshots = json_decode($pay->snapshot, true) ?: [];
+            foreach ($snapshots as $snapshot) {
+                $snapId = isset($snapshot['id']) ? (int) $snapshot['id'] : 0;
+                $snapType = $snapshot['type'] ?? null;
+
+                if (!$snapId || !$snapType) {
+                    continue;
+                }
+
+                // Jangan hapus jurnal akun persediaan yang sudah diperbaiki
+                if ($snapType === JournalEntry::class && in_array($snapId, $preservedInventoryIds, true)) {
+                    $preservedSnapshots[$snapId] = $snapshot;
+                    continue;
+                }
+
+                $model = new $snapType;
+                if (is_object($model)) {
+                    $dataset = $model::find($snapId);
+                    if ($dataset) {
+                        $dataset->delete();
+                    }
+                }
+            }
+
+            $pay->delete();
+        }
+
+        return array_values($preservedSnapshots);
+    }
+
+    /**
+     * Hapus baris jurnal akun persediaan baru hasil invoiceCreate() dan sinkronkan snapshot LogPayment.
+     *
+     * @param array<int, int> $inventoryAccountIds
+     * @param array<int, int> $preservedInventoryIds
+     * @param array<int, array<string, mixed>> $preservedSnapshots
+     */
+    private function cleanupNewInventoryJournals(
+        int $invoiceId,
+        array $inventoryAccountIds,
+        array $preservedInventoryIds,
+        array $preservedSnapshots
+    ): void {
+        $latestLog = LogPayment::where('reference_type', InvoiceClient::class)
+            ->where('reference_id', $invoiceId)
+            ->where('name', 'CREATE_INVOICE')
+            ->orderByDesc('id')
+            ->first();
+
+        $newInventoryIds = [];
+        if (!empty($inventoryAccountIds)) {
+            $query = JournalEntry::where('reference_type', InvoiceClient::class)
+                ->where('reference_id', $invoiceId)
+                ->whereIn('account_id', $inventoryAccountIds);
+
+            if (!empty($preservedInventoryIds)) {
+                $query->whereNotIn('id', $preservedInventoryIds);
+            }
+
+            $newInventoryIds = $query->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+            if (!empty($newInventoryIds)) {
+                JournalEntry::whereIn('id', $newInventoryIds)->delete();
+            }
+        }
+
+        if (!$latestLog) {
+            return;
+        }
+
+        $snapshots = json_decode($latestLog->snapshot, true) ?: [];
+        $filtered = [];
+
+        foreach ($snapshots as $snap) {
+            $snapId = isset($snap['id']) ? (int) $snap['id'] : 0;
+            $snapType = $snap['type'] ?? null;
+
+            if ($snapType === JournalEntry::class && in_array($snapId, $newInventoryIds, true)) {
+                continue;
+            }
+
+            $filtered[] = $snap;
+        }
+
+        // Masukkan kembali snapshot jurnal persediaan lama agar tetap terlacak di CREATE_INVOICE
+        foreach ($preservedSnapshots as $oldSnap) {
+            $filtered[] = $oldSnap;
+        }
+
+        $latestLog->snapshot = json_encode(array_values($filtered));
+        $latestLog->save();
     }
 
     /**
@@ -234,9 +356,11 @@ class RegenerateInvoiceJournals extends Command
     }
 
     /**
-     * Kembalikan tanggal jurnal CREATE_INVOICE yang baru dibuat agar sesuai tanggal jurnal lama.
+     * Kembalikan tanggal jurnal CREATE_INVOICE yang baru dibuat (kecuali jurnal persediaan yang dipertahankan).
+     *
+     * @param array<int, int> $preservedInventoryIds
      */
-    private function restoreJournalDates(int $invoiceId, string $originalDate): void
+    private function restoreJournalDates(int $invoiceId, string $originalDate, array $preservedInventoryIds = []): void
     {
         $latestLog = LogPayment::where('reference_type', InvoiceClient::class)
             ->where('reference_id', $invoiceId)
@@ -255,8 +379,13 @@ class RegenerateInvoiceJournals extends Command
 
         $journalIds = [];
         foreach ($snapshots as $snap) {
-            if (($snap['type'] ?? null) === JournalEntry::class && !empty($snap['id'])) {
-                $journalIds[] = (int) $snap['id'];
+            $snapId = isset($snap['id']) ? (int) $snap['id'] : 0;
+            if (
+                ($snap['type'] ?? null) === JournalEntry::class
+                && $snapId > 0
+                && !in_array($snapId, $preservedInventoryIds, true)
+            ) {
+                $journalIds[] = $snapId;
             }
         }
 
