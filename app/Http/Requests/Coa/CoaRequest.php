@@ -57,6 +57,11 @@ class CoaRequest extends FormRequest
             ];
         }
 
+        if ($this->type === 'add_balance') {
+            $rules['date'] = 'required|date';
+            $rules['description'] = 'required|string|max:255';
+        }
+
         return $rules;
     }
 
@@ -71,6 +76,8 @@ class CoaRequest extends FormRequest
             'code' => trans('backpack::crud.expense_account.column.code'),
             'name' => trans('backpack::crud.expense_account.column.name'),
             'balance' => trans('backpack::crud.expense_account.column.balance'),
+            'description' => trans('backpack::crud.expense_account.column.description'),
+            'date' => trans('backpack::crud.expense_account.column.date'),
         ];
     }
 

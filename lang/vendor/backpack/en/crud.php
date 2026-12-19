@@ -793,10 +793,15 @@ return [
             'name' => 'Account Name',
             'balance' => 'Balance',
             'balance_initial' => 'Initial Balance',
+            'description' => 'Description',
+            'date' => 'Date',
         ],
         'field' => [
             'balance' => [
                 'placeholder' => '000.000',
+            ],
+            'description' => [
+                'placeholder' => 'Enter journal description',
             ],
         ],
     ],

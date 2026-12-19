@@ -14,6 +14,8 @@ class CoaSaveData
         public readonly ?string $type = null,
         public readonly ?int $level = null,
         public readonly ?string $currency_code = 'IDR',
+        public readonly ?string $description = null,
+        public readonly ?string $date = null,
     ) {}
 
     public static function fromRequest(Request $request): self
@@ -28,6 +30,8 @@ class CoaSaveData
             type: $request->type,
             level: $request->level ? (int) $request->level : null,
             currency_code: $request->currency_code ?? 'IDR',
+            description: $request->description ? trim((string) $request->description) : null,
+            date: $request->date ?: null,
         );
     }
 
@@ -41,6 +45,8 @@ class CoaSaveData
             'type' => $this->type,
             'level' => $this->level,
             'currency_code' => $this->currency_code,
+            'description' => $this->description,
+            'date' => $this->date,
         ];
     }
 }

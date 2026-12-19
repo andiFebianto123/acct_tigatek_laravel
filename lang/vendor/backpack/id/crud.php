@@ -1448,6 +1448,8 @@ return [
             'name' => 'Nama Akun',
             'balance' => 'Saldo',
             'balance_initial' => 'Jumlah Saldo Awal',
+            'description' => 'Keterangan',
+            'date' => 'Tanggal',
             'action' => 'Action',
         ],
         'field' => [
@@ -1464,6 +1466,9 @@ return [
             ],
             'balance' => [
                 'placeholder' => '000.000',
+            ],
+            'description' => [
+                'placeholder' => 'Masukan keterangan jurnal',
             ],
         ]
     ],

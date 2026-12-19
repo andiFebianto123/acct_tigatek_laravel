@@ -116,51 +116,51 @@ class CoaService
 
             // Cek apakah akun COA ini terhubung ke CastAccount (kas/bank)
             $castAccount = CastAccount::where('account_id', $item->id)->first();
+            $debit = (float) ($dto->balance ?? 0);
+            $description = !empty($dto->description) ? $dto->description : 'FIRST BALANCE';
+            $journalDate = $dto->date ? Carbon::parse($dto->date) : Carbon::now();
 
-            if ($castAccount) {
-                // Buat DTO transaksi masuk di CastAccount
-                $transDto = new TransactionSaveData(
-                    id: null,
-                    cast_account_id: $castAccount->id,
-                    date_transaction: Carbon::now()->format('Y-m-d'),
-                    status: AccountTransaction::ENTER,
-                    nominal_transaction: $dto->balance,
-                    kdp: null,
-                    job_name: null,
-                    no_invoice: null,
-                    account_id: $item->id,
-                    description: 'FIRST BALANCE'
-                );
+            if ($debit > 0) {
+                if ($castAccount) {
+                    // Buat DTO transaksi masuk di CastAccount
+                    $transDto = new TransactionSaveData(
+                        id: null,
+                        cast_account_id: $castAccount->id,
+                        date_transaction: $journalDate->format('Y-m-d'),
+                        status: AccountTransaction::ENTER,
+                        nominal_transaction: $debit,
+                        kdp: null,
+                        job_name: null,
+                        no_invoice: null,
+                        account_id: $item->id,
+                        description: $description
+                    );
 
-                $this->castAccountService->storeTransaction($transDto);
-            } else {
-                $currencyCode = $item->currency_code ?? 'IDR';
-                $exchangeRate = 1.0;
-                if ($currencyCode === 'USD') {
-                    $setting = \App\Models\Setting::first();
-                    $exchangeRate = (float) ($setting?->usd_rate ?? 16000);
+                    $this->castAccountService->storeTransaction($transDto);
+                } else {
+                    $currencyCode = $item->currency_code ?? 'IDR';
+                    $exchangeRate = 1.0;
+                    if ($currencyCode === 'USD') {
+                        $setting = \App\Models\Setting::first();
+                        $exchangeRate = (float) ($setting?->usd_rate ?? 16000);
+                    }
+
+                    $debitBase = $debit * $exchangeRate;
+
+                    CustomHelper::insertJournalEntry([
+                        'account_id' => $item->id,
+                        'reference_id' => $item->id,
+                        'reference_type' => Account::class,
+                        'description' => $description,
+                        'date' => $journalDate,
+                        'currency_code' => $currencyCode,
+                        'exchange_rate' => $exchangeRate,
+                        'debit' => $debit,
+                        'credit' => 0,
+                        'debit_base' => $debitBase,
+                        'credit_base' => 0,
+                    ]);
                 }
-
-                $debit = (float) ($dto->balance ?? 0);
-                $debitBase = $debit * $exchangeRate;
-
-                CustomHelper::updateOrCreateJournalEntry([
-                    'account_id' => $item->id,
-                    'reference_id' => $item->id,
-                    'reference_type' => Account::class,
-                    'description' => 'FIRST BALANCE',
-                    'date' => Carbon::now(),
-                    'currency_code' => $currencyCode,
-                    'exchange_rate' => $exchangeRate,
-                    'debit' => $debit,
-                    'credit' => 0,
-                    'debit_base' => $debitBase,
-                    'credit_base' => 0,
-                ], [
-                    'account_id' => $item->id,
-                    'reference_id' => $item->id,
-                    'reference_type' => Account::class,
-                ]);
             }
 
             $rootParent = $this->repository->findRootParent($item->code);

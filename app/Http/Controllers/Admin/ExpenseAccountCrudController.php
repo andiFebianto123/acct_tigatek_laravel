@@ -278,6 +278,7 @@ class ExpenseAccountCrudController extends CrudController
                 'name' => 'balance',
                 'label' => trans('backpack::crud.expense_account.column.balance_initial'),
                 'type' => 'mask',
+                'value' => 0,
                 'mask' => '000.000.000.000.000.000',
                 'mask_options' => [
                     'reverse' => true
@@ -289,6 +290,30 @@ class ExpenseAccountCrudController extends CrudController
                 'attributes' => [
                     'placeholder' => trans('backpack::crud.expense_account.field.balance.placeholder'),
                 ]
+            ]);
+
+            CRUD::addField([
+                'name' => 'date',
+                'label' => trans('backpack::crud.expense_account.column.date'),
+                'type' => 'date',
+                'value' => Carbon::now()->format('Y-m-d'),
+                'wrapper' => [
+                    'class' => 'form-group col-md-12',
+                ],
+            ]);
+
+            CRUD::addField([
+                'name' => 'description',
+                'label' => trans('backpack::crud.expense_account.column.description'),
+                'type' => 'textarea',
+                'value' => '',
+                'wrapper' => [
+                    'class' => 'form-group col-md-12',
+                ],
+                'attributes' => [
+                    'rows' => 2,
+                    'placeholder' => trans('backpack::crud.expense_account.field.description.placeholder'),
+                ],
             ]);
         } else {
             $this->setupCreateOperation();
