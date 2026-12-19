@@ -5,6 +5,7 @@ namespace App\Http\Helpers;
 use Carbon\Carbon;
 use App\Models\User;
 use App\Models\Account;
+use App\Models\Setting;
 use App\Models\Voucher;
 use App\Models\Approval;
 use App\Models\LogPayment;
@@ -579,15 +580,35 @@ class CustomVoid
         $cast_account = CastAccount::where('id', $voucher->account_source_id)->first();
         $log_payment = [];
 
-        // Akun hutang (Kredit pada akun 20102 untuk Supplier/Penjualan, atau 20101 untuk Subkon)
-        $isSupplier = in_array($voucher->po_type, ['supplier', 'penjualan'], true);
-        $accountCode = $isSupplier ? '20102' : '20101';
-        $hutang = Account::where('code', $accountCode)->first();
+        $currency_code = $voucher->currency_code ?? 'IDR';
+        $exchange_rate = (float) ($voucher->exchange_rate ?? 1.0);
+        if ($currency_code === 'USD' && $exchange_rate <= 1.0) {
+            $exchange_rate = (float) (optional(Setting::first())->usd_rate ?? 16000);
+        }
+        $bill_val = (float) $voucher->bill_value;
+        $bill_val_base = (float) ($voucher->bill_value_base ?? ($bill_val * $exchange_rate));
+
+        // Akun hutang: prioritaskan akun hutang tempat jurnal "Hutang voucher" tercatat
+        // agar debit & kredit selalu berada di akun yang sama meski po_type pernah berubah.
+        $payableAccountIds = Account::whereIn('code', ['20101', '20102'])->pluck('id')->toArray();
+        $existingPayableEntry = !empty($payableAccountIds)
+            ? JournalEntry::where('reference_type', Voucher::class)
+                ->where('reference_id', $voucher->id)
+                ->whereIn('account_id', $payableAccountIds)
+                ->where('debit', '>', 0)
+                ->first()
+            : null;
+
+        if ($existingPayableEntry) {
+            $hutang = Account::find($existingPayableEntry->account_id);
+        } else {
+            // Fallback: 20102 untuk Supplier/Penjualan, 20101 untuk Subkon
+            $isSupplier = in_array($voucher->po_type, ['supplier', 'penjualan'], true);
+            $accountCode = $isSupplier ? '20102' : '20101';
+            $hutang = Account::where('code', $accountCode)->first();
+        }
+
         if ($hutang) {
-            $currency_code = $voucher->currency_code ?? 'IDR';
-            $exchange_rate = (float) ($voucher->exchange_rate ?? 1.0);
-            $bill_val = (float) $voucher->bill_value;
-            $bill_val_base = (float) ($voucher->bill_value_base ?? ($bill_val * $exchange_rate));
             $payableLabel = self::payableAccountLabel($voucher->po_type);
 
             $trans_1 = CustomHelper::insertJournalEntry([
@@ -625,7 +646,10 @@ class CustomVoid
         $transaksi->reference_type = Voucher::class;
         $transaksi->reference_id = $voucher->id;
         $transaksi->date_transaction = $payment_date;
-        $transaksi->nominal_transaction = $voucher->bill_value;
+        $transaksi->currency_code = $currency_code;
+        $transaksi->exchange_rate = $exchange_rate;
+        $transaksi->nominal_transaction = $bill_val;
+        $transaksi->nominal_transaction_base = $bill_val_base;
         $transaksi->total_saldo_before = 0;
         $transaksi->total_saldo_after = 0;
         $transaksi->status = CastAccount::OUT;
@@ -636,7 +660,7 @@ class CustomVoid
 
         $log_payment[] = [
             'id' => $transaksi->id,
-            'account_id' => $hutang->id,
+            'account_id' => $hutang?->id,
             'reference_id' => $voucher->id,
             'reference_type' => Voucher::class,
             'description' => 'Pembayaran Voucher ' . $voucher->no_voucher,
@@ -652,8 +676,12 @@ class CustomVoid
                 'reference_type' => AccountTransaction::class,
                 'description' => "Saldo berkurang " . $voucher->no_voucher,
                 'date' => Carbon::now(),
+                'currency_code' => $currency_code,
+                'exchange_rate' => $exchange_rate,
                 'debit' => 0,
-                'credit' => $transaksi->nominal_transaction,
+                'credit' => $bill_val,
+                'debit_base' => 0,
+                'credit_base' => $bill_val_base,
             ], [
                 'account_id' => $accountBank->id,
                 'reference_id' => $transaksi->id,
@@ -668,7 +696,9 @@ class CustomVoid
                 'date' => Carbon::now(),
                 'type' => JournalEntry::class,
                 'debit' => 0,
-                'credit' => $transaksi->nominal_transaction,
+                'debit_base' => 0,
+                'credit' => $bill_val,
+                'credit_base' => $bill_val_base,
             ];
         }
 
