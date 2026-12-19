@@ -17,14 +17,16 @@ class GenerateDeviceStockJournals extends Command
      *
      * @var string
      */
-    protected $signature = 'device-stock:generate-journals {--dry-run : Simulasi tanpa menyimpan perubahan ke database}';
+    protected $signature = 'device-stock:generate-journals
+        {--dry-run : Simulasi tanpa menyimpan perubahan ke database}
+        {--reset : Hapus seluruh jurnal hasil generate stok barang}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Generate jurnal debit (qty x harga beli) ke akun persediaan dan akun pendapatan untuk setiap barang stok';
+    protected $description = 'Generate jurnal debit (qty x harga beli) ke akun persediaan untuk setiap barang stok';
 
     /**
      * Execute the console command.
@@ -32,6 +34,12 @@ class GenerateDeviceStockJournals extends Command
     public function handle(): int
     {
         $isDryRun = (bool) $this->option('dry-run');
+        $isReset = (bool) $this->option('reset');
+
+        if ($isReset) {
+            return $this->handleReset($isDryRun);
+        }
+
         $now = Carbon::now();
 
         if ($isDryRun) {
@@ -40,7 +48,7 @@ class GenerateDeviceStockJournals extends Command
             $this->info('Memulai generate jurnal stok barang...');
         }
 
-        $stocks = DeviceStock::with(['inventoryAccount', 'revenueAccount'])
+        $stocks = DeviceStock::with(['inventoryAccount'])
             ->orderBy('id')
             ->get();
 
@@ -114,11 +122,6 @@ class GenerateDeviceStockJournals extends Command
                         'label' => 'Persediaan',
                         'account_id' => $stock->inventory_account_id,
                         'account_name' => $stock->inventoryAccount?->code_name,
-                    ],
-                    [
-                        'label' => 'Pendapatan',
-                        'account_id' => $stock->revenue_account_id,
-                        'account_name' => $stock->revenueAccount?->code_name,
                     ],
                 ];
 
@@ -219,6 +222,81 @@ class GenerateDeviceStockJournals extends Command
             $this->newLine();
             $this->comment('Jalankan tanpa --dry-run untuk menyimpan perubahan ke database:');
             $this->comment('php artisan device-stock:generate-journals');
+        }
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Hapus seluruh jurnal yang dibuat oleh command ini.
+     */
+    private function handleReset(bool $isDryRun): int
+    {
+        if ($isDryRun) {
+            $this->warn('=== MODE SIMULASI RESET (--reset --dry-run): Tidak ada data yang dihapus ===');
+        } else {
+            $this->warn('Memulai reset jurnal hasil generate stok barang...');
+        }
+
+        $query = JournalEntry::with('account')
+            ->where('reference_type', DeviceStock::class)
+            ->where('description', 'like', 'Saldo Penyesuaian persediaan %')
+            ->orderBy('id');
+
+        $entries = $query->get();
+
+        if ($entries->isEmpty()) {
+            $this->info('Tidak ditemukan jurnal hasil generate stok barang untuk direset.');
+            return self::SUCCESS;
+        }
+
+        $rows = [];
+        foreach ($entries as $entry) {
+            $currencyCode = $entry->currency_code ?: 'IDR';
+            $rows[] = [
+                $entry->id,
+                $entry->reference_id,
+                mb_strimwidth((string) ($entry->account?->code_name ?? $entry->account_id), 0, 28, '...'),
+                $currencyCode,
+                CustomHelper::formatCurrency((float) $entry->debit, $currencyCode),
+                CustomHelper::formatCurrency((float) $entry->debit_base, 'IDR'),
+                (string) $entry->date,
+                mb_strimwidth((string) $entry->description, 0, 35, '...'),
+                $isDryRun ? 'SIMULASI: DELETE' : 'DELETE',
+            ];
+        }
+
+        $deletedCount = 0;
+
+        if (!$isDryRun) {
+            DB::beginTransaction();
+            try {
+                $deletedCount = JournalEntry::whereIn('id', $entries->pluck('id'))->delete();
+                DB::commit();
+            } catch (\Throwable $e) {
+                DB::rollBack();
+                Log::error('Gagal reset jurnal stok barang: ' . $e->getMessage(), [
+                    'exception' => $e,
+                ]);
+                $this->error('Terjadi kesalahan saat reset: ' . $e->getMessage());
+                return self::FAILURE;
+            }
+        }
+
+        $this->table(
+            ['ID', 'Ref ID', 'Akun', 'Curr', 'Debit', 'Base IDR', 'Tanggal', 'Keterangan', 'Status'],
+            $rows
+        );
+
+        $this->newLine();
+        $this->info('Ringkasan Reset' . ($isDryRun ? ' (Simulasi)' : '') . ':');
+        $this->info('- Total jurnal ditemukan : ' . $entries->count());
+        if (!$isDryRun) {
+            $this->info("- Total jurnal dihapus   : {$deletedCount}");
+        } else {
+            $this->newLine();
+            $this->comment('Jalankan tanpa --dry-run untuk benar-benar menghapus data tersebut:');
+            $this->comment('php artisan device-stock:generate-journals --reset');
         }
 
         return self::SUCCESS;
