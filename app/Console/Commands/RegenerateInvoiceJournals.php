@@ -133,6 +133,11 @@ class RegenerateInvoiceJournals extends Command
                 $inventoryAccountIds = array_values(array_unique($inventoryAccountIds));
                 $newRevenueCodes = array_values(array_unique($newRevenueCodes));
 
+                $formattedNominal = CustomHelper::formatCurrency(
+                    (float) $invoice->price_total_exclude_ppn,
+                    $invoice->currency_code ?? 'IDR'
+                );
+
                 // Jika tidak ada item dengan revenue_account_id baru, tidak perlu diproses
                 if (!$hasRevenueMapping) {
                     $skippedCount++;
@@ -141,6 +146,7 @@ class RegenerateInvoiceJournals extends Command
                         $invoice->invoice_number,
                         $invoice->invoice_date,
                         $invoice->currency_code ?? 'IDR',
+                        $formattedNominal,
                         $oldAccountCodes,
                         $defaultRevenueCode . ' (fallback)',
                         'DIPERTAHANKAN',
@@ -185,6 +191,7 @@ class RegenerateInvoiceJournals extends Command
                     $invoice->invoice_number,
                     $originalDate ?: $invoice->invoice_date,
                     $invoice->currency_code ?? 'IDR',
+                    $formattedNominal,
                     $oldAccountCodes,
                     implode(', ', $newRevenueCodes) ?: '-',
                     $invLabel,
@@ -197,7 +204,7 @@ class RegenerateInvoiceJournals extends Command
             }
 
             $this->table(
-                ['ID', 'No Invoice', 'Tanggal Jurnal', 'Curr', 'Akun Lama', 'Akun Pendapatan Baru', 'Jurnal Persediaan', 'Status'],
+                ['ID', 'No Invoice', 'Tanggal Jurnal', 'Curr', 'Nominal (Excl. PPN)', 'Akun Lama', 'Akun Pendapatan Baru', 'Jurnal Persediaan', 'Status'],
                 $rows
             );
 
