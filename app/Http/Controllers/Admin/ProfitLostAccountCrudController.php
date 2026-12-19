@@ -233,6 +233,13 @@ class ProfitLostAccountCrudController extends CrudController
                                     'orderable' => true,
                                 ],
                                 [
+                                    'label'     => trans('backpack::crud.profit_lost.column.payment_date'),
+                                    'type'      => 'date-multiple',
+                                    'name'      => 'payment_date',
+                                    'format'    => 'DD/MM/YYYY',
+                                    'orderable' => true,
+                                ],
+                                [
                                     'name'  => 'action',
                                     'type'  => 'action',
                                     'label' => trans('backpack::crud.actions'),
@@ -346,6 +353,13 @@ class ProfitLostAccountCrudController extends CrudController
                                     'label'     => trans('backpack::crud.voucher.column.voucher.payment_status.label') ?? 'Status Bayar',
                                     'type'      => 'text',
                                     'name'      => 'payment_status',
+                                    'orderable' => true,
+                                ],
+                                [
+                                    'label'     => trans('backpack::crud.profit_lost.column.payment_date'),
+                                    'type'      => 'date',
+                                    'name'      => 'payment_date',
+                                    'format'    => 'DD/MM/YYYY',
                                     'orderable' => true,
                                 ],
                                 [
@@ -1184,6 +1198,19 @@ class ProfitLostAccountCrudController extends CrudController
                 }
             ]);
 
+            CRUD::column([
+                'label'       => trans('backpack::crud.profit_lost.column.payment_date'),
+                'type'        => 'date-multiple',
+                'name'        => 'payment_date',
+                'format'      => 'DD/MM/YYYY',
+                'orderLogic'  => function ($query, $column, $columnDirection) {
+                    $query->orderBy('client_po.payment_date', $columnDirection);
+                },
+                'searchLogic' => function ($query, $column, $searchTerm) {
+                    $query->orWhere('client_po.payment_date', 'like', '%' . $searchTerm . '%');
+                }
+            ]);
+
         } elseif ($request->has('type') && $request->type == 'supplier') {
             // --------------------------------------------------
             // Tab: Supplier (Perhitungan FIFO Lengkap)
@@ -1466,6 +1493,20 @@ class ProfitLostAccountCrudController extends CrudController
                     } else {
                         $query->orWhere('supplier_data.payment_status', 'like', '%' . $searchTerm . '%');
                     }
+                }
+            ]);
+
+            // Tanggal Bayar
+            CRUD::column([
+                'label'       => trans('backpack::crud.profit_lost.column.payment_date'),
+                'type'        => 'date',
+                'name'        => 'payment_date',
+                'format'      => 'DD/MM/YYYY',
+                'orderLogic'  => function ($query, $column, $columnDirection) {
+                    $query->orderBy('supplier_data.payment_date', $columnDirection);
+                },
+                'searchLogic' => function ($query, $column, $searchTerm) {
+                    $query->orWhere('supplier_data.payment_date', 'like', '%' . $searchTerm . '%');
                 }
             ]);
 

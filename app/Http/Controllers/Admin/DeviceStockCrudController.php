@@ -161,7 +161,7 @@ class DeviceStockCrudController extends CrudController
         $this->data['crud'] = $this->crud;
         $this->data['title'] = trans('backpack::crud.device_stock.title_header');
         $this->data['title_modal_create'] = trans('backpack::crud.add') . ' ' . trans('backpack::crud.device_stock.title_header');
-        $this->data['title_modal_edit'] = trans('backpack::crud.edit') . ' ' . trans('backpack::crud.device_stock.title_header');
+        $this->data['title_modal_edit'] = trans('backpack::crud.device_stock.title_header');
         $this->data['title_modal_delete'] = trans('backpack::crud.device_stock.title_header');
         $this->data['cards'] = $this->card;
 

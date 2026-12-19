@@ -367,10 +367,21 @@ class ProfitLostRepository
     {
         $filter_year = $filter->year;
 
+        $invoicePayments = DB::table('account_transactions')
+            ->where('reference_type', 'App\\Models\\InvoiceClient')
+            ->select(
+                'reference_id',
+                DB::raw("MAX(DATE(date_transaction)) as payment_date")
+            )
+            ->groupBy('reference_id');
+
         $supplierSubQuery = DB::table('invoice_clients as ic')
             ->leftJoin('clients as c', 'c.id', '=', 'ic.client_id')
             ->leftJoin('invoice_client_details as icd', 'icd.invoice_client_id', '=', 'ic.id')
-            ->leftJoin('client_po as cpo', 'cpo.id', '=', 'ic.client_po_id');
+            ->leftJoin('client_po as cpo', 'cpo.id', '=', 'ic.client_po_id')
+            ->leftJoinSub($invoicePayments, 'inv_pay', function ($join) {
+                $join->on('inv_pay.reference_id', '=', 'ic.id');
+            });
 
         $this->applySupplierVoucherJoins($supplierSubQuery);
 
@@ -922,10 +933,21 @@ class ProfitLostRepository
      */
     public function applySupplierListQuery($query, ProfitLostFilterData $filter)
     {
+        $invoicePayments = DB::table('account_transactions')
+            ->where('reference_type', 'App\\Models\\InvoiceClient')
+            ->select(
+                'reference_id',
+                DB::raw("MAX(DATE(date_transaction)) as payment_date")
+            )
+            ->groupBy('reference_id');
+
         $supplierSubQuery = DB::table('invoice_clients as ic')
             ->leftJoin('clients as c', 'c.id', '=', 'ic.client_id')
             ->leftJoin('invoice_client_details as icd', 'icd.invoice_client_id', '=', 'ic.id')
-            ->leftJoin('client_po as cpo', 'cpo.id', '=', 'ic.client_po_id');
+            ->leftJoin('client_po as cpo', 'cpo.id', '=', 'ic.client_po_id')
+            ->leftJoinSub($invoicePayments, 'inv_pay', function ($join) {
+                $join->on('inv_pay.reference_id', '=', 'ic.id');
+            });
 
         $this->applySupplierVoucherJoins($supplierSubQuery);
 
@@ -954,6 +976,7 @@ class ProfitLostRepository
                 'c.name as supplier_name',
                 'ic.currency_code',
                 'ic.status as payment_status',
+                'inv_pay.payment_date as payment_date',
                 DB::raw("COALESCE(SUM(icd.qty), 0) AS total_qty_sold"),
                 DB::raw("ic.price_total_exclude_ppn_base AS total_harga_jual_base"),
                 DB::raw("CASE WHEN SUM(icd.qty) > 0 THEN ROUND(ic.price_total_exclude_ppn_base / SUM(icd.qty), 2) ELSE 0 END AS avg_harga_jual_satuan_base"),
@@ -973,6 +996,7 @@ class ProfitLostRepository
                 'c.name',
                 'ic.currency_code',
                 'ic.status',
+                'inv_pay.payment_date',
                 'ic.price_total_exclude_ppn_base',
                 'ic.delivery_note_id',
                 'v_inv.total_voucher_invoice_base',
@@ -1006,6 +1030,7 @@ class ProfitLostRepository
                 supplier_data.margin_percent,
                 supplier_data.delivery_status,
                 supplier_data.payment_status,
+                supplier_data.payment_date,
                 supplier_data.total_voucher_supplier_base as voucher_supplier_value
             ")
         ]);
@@ -1020,7 +1045,18 @@ class ProfitLostRepository
         )
             ->groupBy('client_po_id');
 
+        $invoicePayments = DB::table('account_transactions')
+            ->where('reference_type', 'App\\Models\\InvoiceClient')
+            ->select(
+                'reference_id',
+                DB::raw("MAX(DATE(date_transaction)) as payment_date")
+            )
+            ->groupBy('reference_id');
+
         $invoice = DB::table('invoice_clients')
+            ->leftJoinSub($invoicePayments, 'inv_pay', function ($join) {
+                $join->on('inv_pay.reference_id', '=', 'invoice_clients.id');
+            })
             ->where(function ($q) {
                 $q->whereNull('invoice_clients.type_device')
                     ->orWhere('invoice_clients.type_device', '!=', 'App\\Models\\DeviceStock');
@@ -1033,6 +1069,7 @@ class ProfitLostRepository
                 'invoice_clients.client_po_id',
                 DB::raw("GROUP_CONCAT(DISTINCT invoice_clients.invoice_number SEPARATOR ', ') as invoice_number"),
                 DB::raw("GROUP_CONCAT(invoice_clients.invoice_date SEPARATOR ',') AS invoice_date"),
+                DB::raw("GROUP_CONCAT(DISTINCT inv_pay.payment_date ORDER BY inv_pay.payment_date ASC SEPARATOR ',') AS payment_date"),
                 DB::raw("SUM(invoice_clients.price_total_exclude_ppn_base) as price_job_exlude_ppn"),
                 DB::raw("SUM(invoice_clients.price_total_include_ppn_base) as price_job_include_ppn"),
                 DB::raw("CASE 
@@ -1060,6 +1097,7 @@ class ProfitLostRepository
                 "client_po.category",
                 "client_po.job_value_include_ppn_base as job_value_include_ppn",
                 "invoice.invoice_date",
+                "invoice.payment_date",
                 "invoice.invoice_number",
                 "invoice.price_job_exlude_ppn as invoice_price_job_exlude_ppn",
                 "invoice.price_job_include_ppn as invoice_price_job_include_ppn",
@@ -1140,6 +1178,7 @@ class ProfitLostRepository
                 vouchers.biaya as voucher_biaya,
                 client_po.invoice_number,
                 client_po.invoice_date,
+                client_po.payment_date,
                 client_po.price_job_exlude_ppn_logic,
                 client_po.invoice_price_job_include_ppn,
                 client_po.work_code as work_code,
