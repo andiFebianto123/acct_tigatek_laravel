@@ -444,9 +444,14 @@ class RegenerateInvoiceJournals extends Command
         $summary = [];
 
         foreach ($journals as $journal) {
-            $currency = $journal->currency_code ?: 'IDR';
+            $currency = strtoupper((string) ($journal->currency_code ?: 'IDR'));
             $nominal = (float) ($journal->debit > 0 ? $journal->debit : $journal->credit);
-            $formattedNominal = CustomHelper::formatCurrency($nominal, $currency);
+            if ($currency === 'USD') {
+                $nominalBase = (float) ($journal->debit_base > 0 ? $journal->debit_base : $journal->credit_base);
+                $formattedNominal = CustomHelper::formatCurrency($nominalBase, 'IDR');
+            } else {
+                $formattedNominal = CustomHelper::formatCurrency($nominal, $currency);
+            }
 
             if ($journal->reference_type !== InvoiceClient::class) {
                 $reasonKey = 'Referensi non-invoice';
@@ -456,6 +461,7 @@ class RegenerateInvoiceJournals extends Command
                     "Ref#{$journal->reference_id}",
                     '-',
                     $journal->date,
+                    $currency,
                     $formattedNominal,
                     $reason,
                 ];
@@ -474,6 +480,7 @@ class RegenerateInvoiceJournals extends Command
                     "INV#{$journal->reference_id}",
                     'DELETED',
                     $journal->date,
+                    $currency,
                     $formattedNominal,
                     $reason,
                 ];
@@ -520,6 +527,7 @@ class RegenerateInvoiceJournals extends Command
                 "INV#{$invoice->id}",
                 $invoice->invoice_number,
                 $journal->date,
+                $currency,
                 $formattedNominal,
                 $reason,
             ];
@@ -527,7 +535,7 @@ class RegenerateInvoiceJournals extends Command
         }
 
         $this->table(
-            ['Jurnal ID', 'Ref', 'No Invoice', 'Tanggal', 'Nominal', 'Alasan'],
+            ['Jurnal ID', 'Ref', 'No Invoice', 'Tanggal', 'Curr', 'Nominal (IDR)', 'Alasan'],
             $auditRows
         );
 
