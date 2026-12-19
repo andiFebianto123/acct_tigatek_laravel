@@ -21,6 +21,7 @@ class RegenerateInvoiceJournals extends Command
      */
     protected $signature = 'invoice:regenerate-journals
         {--dry-run : Simulasi tanpa menyimpan perubahan ke database}
+        {--audit : Hanya tinjau alasan jurnal yang masih di 40101 dan master barang tanpa revenue_account_id}
         {--invoice=* : Filter satu atau beberapa ID invoice tertentu}
         {--before= : Hanya proses invoice dengan invoice_date sebelum tanggal ini (YYYY-MM-DD)}
         {--only-40101 : Hanya proses invoice yang masih memiliki jurnal di akun 40101}
@@ -39,19 +40,31 @@ class RegenerateInvoiceJournals extends Command
     public function handle(): int
     {
         $isDryRun = (bool) $this->option('dry-run');
+        $isAuditOnly = (bool) $this->option('audit');
         $invoiceIds = array_filter(array_map('intval', (array) $this->option('invoice')));
         $beforeDate = $this->option('before');
         $only40101 = (bool) $this->option('only-40101');
         $keepDate = (string) $this->option('keep-date') !== '0';
+
+        $defaultRevenueCode = CustomHelper::getAccountMapping('REVENUE_INVOICE') ?? '40101';
+        $defaultRevenueAccount = Account::where('code', $defaultRevenueCode)->first();
+
+        if ($isAuditOnly) {
+            $this->info('=== MODE AUDIT: Meninjau jurnal akun ' . $defaultRevenueCode . ' & master barang ===');
+            if ($defaultRevenueAccount) {
+                $this->reportRemaining40101($defaultRevenueAccount->id, $defaultRevenueCode);
+            } else {
+                $this->warn("Akun default {$defaultRevenueCode} tidak ditemukan.");
+            }
+            $this->reportMissingRevenueAccounts();
+            return self::SUCCESS;
+        }
 
         if ($isDryRun) {
             $this->warn('=== MODE SIMULASI (--dry-run): Tidak ada data yang ditulis ke database ===');
         } else {
             $this->info('Memulai regenerate jurnal CREATE_INVOICE (akun persediaan dipertahankan)...');
         }
-
-        $defaultRevenueCode = CustomHelper::getAccountMapping('REVENUE_INVOICE') ?? '40101';
-        $defaultRevenueAccount = Account::where('code', $defaultRevenueCode)->first();
 
         $query = InvoiceClient::with(['invoice_client_details.deviceStock.revenueAccount', 'invoice_client_details.deviceStock.inventoryAccount'])
             ->whereHas('invoice_client_details', function ($q) {
@@ -81,6 +94,10 @@ class RegenerateInvoiceJournals extends Command
 
         if ($invoices->isEmpty()) {
             $this->warn('Tidak ada invoice dengan item persediaan yang memenuhi filter.');
+            if ($defaultRevenueAccount) {
+                $this->reportRemaining40101($defaultRevenueAccount->id, $defaultRevenueCode);
+            }
+            $this->reportMissingRevenueAccounts();
             return self::SUCCESS;
         }
 
@@ -211,6 +228,11 @@ class RegenerateInvoiceJournals extends Command
             $this->newLine();
             $this->info(($isDryRun ? '[DRY-RUN] ' : '') . "Selesai! Diproses: {$processedCount}, Dilewati: {$skippedCount}, Total: " . $invoices->count());
             $this->comment('Catatan: Nilai & ID jurnal akun persediaan tidak diubah sama sekali. Tanda * berarti item tanpa revenue_account_id (fallback ke ' . $defaultRevenueCode . ').');
+
+            if ($defaultRevenueAccount) {
+                $this->reportRemaining40101($defaultRevenueAccount->id, $defaultRevenueCode);
+            }
+            $this->reportMissingRevenueAccounts();
 
             return self::SUCCESS;
         } catch (\Throwable $e) {
@@ -399,5 +421,159 @@ class RegenerateInvoiceJournals extends Command
         if (!empty($journalIds)) {
             JournalEntry::whereIn('id', $journalIds)->update(['date' => $originalDate]);
         }
+    }
+
+    /**
+     * Tinjau seluruh jurnal yang masih berada di akun pendapatan default (40101) beserta alasannya.
+     */
+    private function reportRemaining40101(int $defaultRevenueAccountId, string $defaultRevenueCode): void
+    {
+        $this->newLine();
+        $this->warn("=== TINJAUAN JURNAL YANG MASIH DI AKUN {$defaultRevenueCode} ===");
+
+        $journals = JournalEntry::where('account_id', $defaultRevenueAccountId)
+            ->orderBy('id')
+            ->get();
+
+        if ($journals->isEmpty()) {
+            $this->info("Tidak ada jurnal yang tersisa di akun {$defaultRevenueCode}.");
+            return;
+        }
+
+        $auditRows = [];
+        $summary = [];
+
+        foreach ($journals as $journal) {
+            $currency = $journal->currency_code ?: 'IDR';
+            $nominal = (float) ($journal->debit > 0 ? $journal->debit : $journal->credit);
+            $formattedNominal = CustomHelper::formatCurrency($nominal, $currency);
+
+            if ($journal->reference_type !== InvoiceClient::class) {
+                $reasonKey = 'Referensi non-invoice';
+                $reason = "Referensi bukan InvoiceClient ({$journal->reference_type})";
+                $auditRows[] = [
+                    $journal->id,
+                    "Ref#{$journal->reference_id}",
+                    '-',
+                    $journal->date,
+                    $formattedNominal,
+                    $reason,
+                ];
+                $summary[$reasonKey] = ($summary[$reasonKey] ?? 0) + 1;
+                continue;
+            }
+
+            $invoice = InvoiceClient::with(['invoice_client_details.deviceStock'])
+                ->find($journal->reference_id);
+
+            if (!$invoice) {
+                $reasonKey = 'Invoice sudah dihapus (yatim)';
+                $reason = 'Invoice sudah dihapus / tidak ditemukan (jurnal yatim)';
+                $auditRows[] = [
+                    $journal->id,
+                    "INV#{$journal->reference_id}",
+                    'DELETED',
+                    $journal->date,
+                    $formattedNominal,
+                    $reason,
+                ];
+                $summary[$reasonKey] = ($summary[$reasonKey] ?? 0) + 1;
+                continue;
+            }
+
+            $stockDetails = $invoice->invoice_client_details->whereNotNull('device_stock_id');
+
+            if ($stockDetails->isEmpty()) {
+                $reasonKey = 'Non-persediaan (tanpa device_stock_id)';
+                $reason = 'Invoice non-persediaan / tidak memiliki device_stock_id';
+            } else {
+                $missingStockIds = [];
+                $mappedCount = 0;
+
+                foreach ($stockDetails as $detail) {
+                    $stock = $detail->deviceStock;
+                    if (!$stock) {
+                        $missingStockIds[] = $detail->device_stock_id . ' (terhapus)';
+                    } elseif (!$stock->revenue_account_id) {
+                        $missingStockIds[] = (string) $stock->id;
+                    } else {
+                        $mappedCount++;
+                    }
+                }
+
+                $missingStockIds = array_values(array_unique($missingStockIds));
+
+                if ($mappedCount === 0 && !empty($missingStockIds)) {
+                    $reasonKey = 'Master barang belum punya revenue_account_id';
+                    $reason = 'Semua item persediaan belum punya revenue_account_id (Stock ID: ' . implode(', ', $missingStockIds) . ')';
+                } elseif (!empty($missingStockIds)) {
+                    $reasonKey = 'Sebagian item belum punya revenue_account_id';
+                    $reason = 'Invoice campuran — item fallback tanpa revenue_account_id (Stock ID: ' . implode(', ', $missingStockIds) . ')';
+                } else {
+                    $reasonKey = 'Siap di-regenerate';
+                    $reason = 'Semua item sudah punya revenue_account_id (belum di-regenerate ulang)';
+                }
+            }
+
+            $auditRows[] = [
+                $journal->id,
+                "INV#{$invoice->id}",
+                $invoice->invoice_number,
+                $journal->date,
+                $formattedNominal,
+                $reason,
+            ];
+            $summary[$reasonKey] = ($summary[$reasonKey] ?? 0) + 1;
+        }
+
+        $this->table(
+            ['Jurnal ID', 'Ref', 'No Invoice', 'Tanggal', 'Nominal', 'Alasan'],
+            $auditRows
+        );
+
+        $this->info("Total masih di {$defaultRevenueCode}: " . $journals->count() . ' jurnal');
+        foreach ($summary as $label => $count) {
+            $this->line("  - {$label}: {$count}");
+        }
+    }
+
+    /**
+     * Tampilkan daftar master barang (device_stocks) yang belum memiliki revenue_account_id.
+     */
+    private function reportMissingRevenueAccounts(): void
+    {
+        $this->newLine();
+        $this->warn('=== MASTER BARANG (device_stocks) TANPA revenue_account_id ===');
+
+        $stocks = \App\Models\DeviceStock::whereNull('revenue_account_id')
+            ->orderBy('id')
+            ->get();
+
+        if ($stocks->isEmpty()) {
+            $this->info('Semua master barang sudah memiliki revenue_account_id.');
+            return;
+        }
+
+        $usageCounts = DB::table('invoice_client_details')
+            ->select('device_stock_id', DB::raw('COUNT(*) as total'))
+            ->whereIn('device_stock_id', $stocks->pluck('id')->all())
+            ->groupBy('device_stock_id')
+            ->pluck('total', 'device_stock_id');
+
+        $rows = [];
+        foreach ($stocks as $stock) {
+            $rows[] = [
+                $stock->id,
+                mb_strimwidth((string) ($stock->code ?? '-'), 0, 25, '...'),
+                mb_strimwidth((string) ($stock->name ?? '-'), 0, 40, '...'),
+                ((int) ($usageCounts[$stock->id] ?? 0)) . ' item invoice',
+            ];
+        }
+
+        $this->table(
+            ['Stock ID', 'Kode', 'Nama Barang', 'Dipakai di Invoice'],
+            $rows
+        );
+        $this->info('Total master barang belum punya revenue_account_id: ' . $stocks->count());
     }
 }
