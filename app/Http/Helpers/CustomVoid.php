@@ -399,93 +399,108 @@ class CustomVoid
                 ];
             }
         }
-        // if ($voucher->discount_pph_23 > 0) {
-        //     $pph_23 = Account::where('code', CustomHelper::getAccountMapping('PPH_23'))->first();
-        //     if ($pph_23) {
-        //         $trans_3 = CustomHelper::updateOrCreateJournalEntry([
-        //             'account_id' => $pph_23->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 23 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_23,
-        //             'credit' => 0,
-        //         ], [
-        //             'account_id' => $pph_23->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //         ]);
-        //         $log_payment[] = [
-        //             'id' => $trans_3->id,
-        //             'account_id' => $pph_23->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 23 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_23,
-        //             'credit' => 0,
-        //             'type' => JournalEntry::class,
-        //         ];
-        //     }
-        // }
-        // if ($voucher->discount_pph_4 > 0) {
-        //     $pph_4 = Account::where('code', CustomHelper::getAccountMapping('PPH_4'))->first();
-        //     if ($pph_4) {
-        //         $trans_4 = CustomHelper::updateOrCreateJournalEntry([
-        //             'account_id' => $pph_4->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 4 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_4,
-        //             'credit' => 0,
-        //         ], [
-        //             'account_id' => $pph_4->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //         ]);
-        //         $log_payment[] = [
-        //             'id' => $trans_4->id,
-        //             'account_id' => $pph_4->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 4 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_4,
-        //             'credit' => 0,
-        //             'type' => JournalEntry::class,
-        //         ];
-        //     }
-        // }
-        // if ($voucher->discount_pph_21 > 0) {
-        //     $pph_21 = Account::where('code', CustomHelper::getAccountMapping('PPH_21'))->first();
-        //     if ($pph_21) {
-        //         $trans_5 = CustomHelper::updateOrCreateJournalEntry([
-        //             'account_id' => $pph_21->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 21 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_21,
-        //             'credit' => 0,
-        //         ], [
-        //             'account_id' => $pph_21->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //         ]);
-        //         $log_payment[] = [
-        //             'id' => $trans_5->id,
-        //             'account_id' => $pph_21->id,
-        //             'reference_id' => $voucher->id,
-        //             'reference_type' => Voucher::class,
-        //             'description' => "PPH 21 voucher " . $voucher->no_voucher,
-        //             'date' => Carbon::now(),
-        //             'debit' => $voucher->discount_pph_21,
-        //             'credit' => 0,
-        //             'type' => JournalEntry::class,
-        //         ];
-        //     }
-        // }
+        if ($voucher->discount_pph_23 > 0) {
+            $pph_23 = Account::where('code', CustomHelper::getAccountMapping('PPH_23'))->first();
+            if ($pph_23) {
+                $disc_23 = (float) $voucher->discount_pph_23;
+                $trans_3 = CustomHelper::updateOrCreateJournalEntry([
+                    'account_id' => $pph_23->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 23 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'currency_code' => $currency_code,
+                    'exchange_rate' => $exchange_rate,
+                    'debit' => $disc_23,
+                    'credit' => 0,
+                    'debit_base' => $disc_23 * $exchange_rate,
+                    'credit_base' => 0,
+                ], [
+                    'account_id' => $pph_23->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                ]);
+                $log_payment[] = [
+                    'id' => $trans_3->id,
+                    'account_id' => $pph_23->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 23 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'debit' => $disc_23,
+                    'credit' => 0,
+                    'type' => JournalEntry::class,
+                ];
+            }
+        }
+        if ($voucher->discount_pph_4 > 0) {
+            $pph_4 = Account::where('code', CustomHelper::getAccountMapping('PPH_4'))->first();
+            if ($pph_4) {
+                $disc_4 = (float) $voucher->discount_pph_4;
+                $trans_4 = CustomHelper::updateOrCreateJournalEntry([
+                    'account_id' => $pph_4->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 4 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'currency_code' => $currency_code,
+                    'exchange_rate' => $exchange_rate,
+                    'debit' => $disc_4,
+                    'credit' => 0,
+                    'debit_base' => $disc_4 * $exchange_rate,
+                    'credit_base' => 0,
+                ], [
+                    'account_id' => $pph_4->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                ]);
+                $log_payment[] = [
+                    'id' => $trans_4->id,
+                    'account_id' => $pph_4->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 4 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'debit' => $disc_4,
+                    'credit' => 0,
+                    'type' => JournalEntry::class,
+                ];
+            }
+        }
+        if ($voucher->discount_pph_21 > 0) {
+            $pph_21 = Account::where('code', CustomHelper::getAccountMapping('PPH_21'))->first();
+            if ($pph_21) {
+                $disc_21 = (float) $voucher->discount_pph_21;
+                $trans_5 = CustomHelper::updateOrCreateJournalEntry([
+                    'account_id' => $pph_21->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 21 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'currency_code' => $currency_code,
+                    'exchange_rate' => $exchange_rate,
+                    'debit' => $disc_21,
+                    'credit' => 0,
+                    'debit_base' => $disc_21 * $exchange_rate,
+                    'credit_base' => 0,
+                ], [
+                    'account_id' => $pph_21->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                ]);
+                $log_payment[] = [
+                    'id' => $trans_5->id,
+                    'account_id' => $pph_21->id,
+                    'reference_id' => $voucher->id,
+                    'reference_type' => Voucher::class,
+                    'description' => "PPH 21 voucher " . $voucher->no_voucher,
+                    'date' => Carbon::now(),
+                    'debit' => $disc_21,
+                    'credit' => 0,
+                    'type' => JournalEntry::class,
+                ];
+            }
+        }
         if (sizeof($log_payment) > 0) {
             $newLogPayment = new LogPayment;
             $newLogPayment->reference_type = Voucher::class;
@@ -1364,7 +1379,7 @@ class CustomVoid
         $exchange_rate = (float) ($invoice->exchange_rate ?? 1.0);
 
         if ($discount_pph > 0) {
-            // Default to PPh 23 Client (10204) for client invoices
+            // Default to PPh 23 Client (10206) for client invoices
             $pph_account = Account::where('code', CustomHelper::getAccountMapping('PPH_23_CLIENT'))->first();
 
             // Also handle Unifikasi if needed, but since it's simplified, 

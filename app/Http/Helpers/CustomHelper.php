@@ -32,12 +32,14 @@ class CustomHelper
             // Assets & Accounts Receivable
             'RECEIVABLES_INVOICE' => '10201',
             'PPN_MASUKAN' => '10203',
-            'PPH_23_CLIENT' => '10204',
+            'PPH_23_CLIENT' => '10206',
 
             // Liabilities & Taxes
             'DEBT_VOUCHER' => '20101',
             'PO_VENDOR' => '20102',
             'DEBT_PPN' => '20301',
+            'PPH_21' => '20302',
+            'PPH_23' => '20303',
             'UNIFICATION' => '20304',
 
             // Revenue
@@ -45,11 +47,9 @@ class CustomHelper
 
             // Expenses & WIP
             'WITHOUT_PO' => '50222',
-            'PPH_21' => '50301',
             'TAX' => '50303',
-            'PPH_23' => '50306',
             'PPH_OMZET' => '50306',
-            'PPH_4' => '50307',
+            'PPH_4' => '80102',
             'WIP_OLD' => '50401', // pekerjaan dalam proses
             'WIP' => '10601',
 
