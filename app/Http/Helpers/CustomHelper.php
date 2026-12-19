@@ -52,6 +52,7 @@ class CustomHelper
             'PPH_4' => '80102',
             'WIP_OLD' => '50401', // pekerjaan dalam proses
             'WIP' => '10601',
+            'FX_GAIN_LOSS' => '70104', // Rugi/(Laba) Selisih Kurs
 
             'NON_WAPU' => '10201',
             'WAPU' => '10202',
@@ -589,7 +590,15 @@ class CustomHelper
                 // Nominal journal yang masuk itu adalah nilai excl ppn
                 $nominal = (float) $invoice->price_total_exclude_ppn;
                 $currency_code = $transaction->currency_code ?? $invoice->currency_code ?? 'IDR';
-                $exchange_rate = (float) ($transaction->exchange_rate ?? $invoice->exchange_rate ?? 1.0);
+                $payment_rate = (float) ($transaction->exchange_rate ?? $invoice->exchange_rate ?? 1.0);
+                $invoice_rate = (float) ($invoice->exchange_rate ?? 0);
+                if ($invoice_rate <= 0) {
+                    $invoice_rate = $payment_rate;
+                }
+
+                // Untuk piutang USD, gunakan kurs historis saat invoice dibuat agar saldo
+                // akun piutang (10201/10202) kembali tepat 0 saat lunas.
+                $receivable_rate = ($currency_code === 'USD') ? $invoice_rate : $payment_rate;
                 $debit = $is_out ? 0 : $nominal;
                 $credit = $is_out ? $nominal : 0;
 
@@ -600,11 +609,11 @@ class CustomHelper
                     'description' => $description,
                     'date' => Carbon::now(),
                     'currency_code' => $currency_code,
-                    'exchange_rate' => $exchange_rate,
+                    'exchange_rate' => $receivable_rate,
                     'debit' => $debit,      // DEBIT jika ENTER
                     'credit' => $credit,    // CREDIT jika OUT
-                    'debit_base' => $debit * $exchange_rate,
-                    'credit_base' => $credit * $exchange_rate,
+                    'debit_base' => round($debit * $receivable_rate, 4),
+                    'credit_base' => round($credit * $receivable_rate, 4),
                 ], [
                     'account_id' => $piutang->id,
                     'reference_id' => $transaction->id,
@@ -616,6 +625,45 @@ class CustomHelper
                     'reference_type' => AccountTransaction::class,
                     'type' => JournalEntry::class,
                 ];
+
+                // Pisahkan selisih kurs (Realized FX Gain/Loss) ke akun 70104
+                if ($currency_code === 'USD' && abs($payment_rate - $invoice_rate) > 0.000001) {
+                    $fx_diff = round($nominal * ($payment_rate - $invoice_rate), 4);
+                    // Untuk status OUT (pembayaran): kurs naik = laba (kredit 70104), kurs turun = rugi (debit 70104)
+                    $fx_effect = $is_out ? $fx_diff : -$fx_diff;
+                    $fx_account_code = self::getAccountMapping('FX_GAIN_LOSS') ?? '70104';
+                    $fx_account = Account::where('code', $fx_account_code)->first();
+
+                    if ($fx_account && abs($fx_effect) > 0.0001) {
+                        $fx_amount = abs($fx_effect);
+                        $is_gain = $fx_effect > 0;
+                        $fx_desc = ($is_gain ? 'Laba' : 'Rugi') . ' selisih kurs invoice ' . $invoice->invoice_number;
+
+                        $fx_trans = CustomHelper::updateOrCreateJournalEntry([
+                            'account_id' => $fx_account->id,
+                            'reference_id' => $transaction->id,
+                            'reference_type' => AccountTransaction::class,
+                            'description' => $fx_desc,
+                            'date' => Carbon::now(),
+                            'currency_code' => 'IDR',
+                            'exchange_rate' => 1.0,
+                            'debit' => $is_gain ? 0 : $fx_amount,
+                            'credit' => $is_gain ? $fx_amount : 0,
+                            'debit_base' => $is_gain ? 0 : $fx_amount,
+                            'credit_base' => $is_gain ? $fx_amount : 0,
+                        ], [
+                            'account_id' => $fx_account->id,
+                            'reference_id' => $transaction->id,
+                            'reference_type' => AccountTransaction::class,
+                        ]);
+                        $log_payment[] = [
+                            'id' => $fx_trans->id,
+                            'reference_id' => $transaction->id,
+                            'reference_type' => AccountTransaction::class,
+                            'type' => JournalEntry::class,
+                        ];
+                    }
+                }
             }
         }
     }
