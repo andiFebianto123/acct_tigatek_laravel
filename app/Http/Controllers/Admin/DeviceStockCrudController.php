@@ -132,7 +132,7 @@ class DeviceStockCrudController extends CrudController
                 'name'      => 'action',
                 'type'      => 'action',
                 'label'     => trans('backpack::crud.actions'),
-                'width_box' => '150px',
+                'width_box' => '190px',
             ]
         ];
 
@@ -147,6 +147,28 @@ class DeviceStockCrudController extends CrudController
                 'columns' => $columns,
                 'filter_table' => collect($this->crud->filters()),
                 'route' => backpack_url('inventory/device-stock/search'),
+            ]
+        ]);
+
+        $this->modal->addModal([
+            'name' => 'modal_fifo_device_stock',
+            'title' => trans('backpack::crud.device_stock.fifo.modal_title'),
+            'title_alignment' => 'center',
+            'size' => 'modal-xl',
+            'view' => 'crud::components.modal-fifo-device-stock-container',
+            'params' => [
+                'name' => 'modal_fifo_device_stock',
+            ],
+            'buttons' => [
+                'footer' => [
+                    'right' => [
+                        [
+                            'class' => 'btn btn-secondary btn-sm',
+                            'label' => trans('backpack::crud.device_stock.fifo.close'),
+                            'action' => "$('#modal_fifo_device_stock').modal('hide')",
+                        ]
+                    ]
+                ]
             ]
         ]);
     }
@@ -164,6 +186,8 @@ class DeviceStockCrudController extends CrudController
         $this->data['title_modal_edit'] = trans('backpack::crud.device_stock.title_header');
         $this->data['title_modal_delete'] = trans('backpack::crud.device_stock.title_header');
         $this->data['cards'] = $this->card;
+        $this->data['modals'] = $this->modal;
+        $this->data['scripts'] = $this->script;
 
         $breadcrumbs = [
             trans('backpack::crud.menu.inventory') => backpack_url('inventory/device-stock'),
@@ -286,8 +310,10 @@ class DeviceStockCrudController extends CrudController
         try {
             $this->service->deleteStock($id);
             return response()->json([
-                'success' => true,
-                'message' => trans('backpack::crud.delete_confirmation_message')
+                'success' => [trans('backpack::crud.delete_confirmation_message')],
+                'events' => [
+                    'crudTable-device-stock_create_success' => true,
+                ],
             ]);
         } catch (\Exception $e) {
             Log::error('Error delete device stock: ' . $e->getMessage());
@@ -364,6 +390,7 @@ class DeviceStockCrudController extends CrudController
 
         CRUD::addButtonFromView('top', 'export-excel-table', 'export-excel-table', 'beginning');
         CRUD::addButtonFromView('top', 'export-pdf-table', 'export-pdf-table', 'beginning');
+        CRUD::addButtonFromView('line', 'fifo_layers', 'fifo_layers', 'end');
         CRUD::addButtonFromView('line', 'show', 'show', 'end');
         CRUD::addButtonFromView('line', 'update', 'update', 'end');
         CRUD::addButtonFromView('line', 'delete', 'delete', 'end');
@@ -700,11 +727,39 @@ class DeviceStockCrudController extends CrudController
         ]);
     }
 
+    /**
+     * Return rendered HTML modal content for FIFO layers and mutation history of a DeviceStock item.
+     */
+    public function fifoLayers($id)
+    {
+        $this->crud->hasAccessOrFail('show');
+
+        try {
+            $summary = $this->repository->getFifoSummary((int) $id);
+            $stock = $summary['stock'];
+            $title = trans('backpack::crud.device_stock.fifo.modal_title')
+                . ' — ' . $stock->name
+                . ($stock->code ? ' (' . $stock->code . ')' : '');
+
+            return response()->json([
+                'status' => true,
+                'title'  => $title,
+                'html'   => view('crud::components.modal-fifo-device-stock', $summary)->render(),
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Error loading FIFO layers for device stock #' . $id . ': ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'error'  => $e->getMessage(),
+            ], 400);
+        }
+    }
+
     protected function setupShowOperation()
     {
         $this->setupCreateOperation();
+        CRUD::removeField('logic_device');
         $this->crud->disableTabs();
-        CRUD::field('logic_device')->remove();
 
         $this->crud->removeColumn('row_number');
         $this->crud->removeColumn('action');

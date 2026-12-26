@@ -94,9 +94,14 @@ class DeviceStockService
                 $historyLayer = DeviceStockHistory::find($mutation->device_stock_history_id);
                 $qtyToRevert = $mutation->qty_change;
 
-                // Proteksi: Cek apakah stok di layer masih cukup untuk di-revert (belum terpakai di Invoice)
+                // Proteksi 1: Cek apakah layer FIFO masih cukup untuk di-revert (belum terpakai HPP-nya di Invoice)
                 if ($historyLayer && $historyLayer->qty < $qtyToRevert) {
-                    throw new \Exception(trans('backpack::crud.po.error.cannot_delete_stock_used', ['name' => $masterStock?->name]) ?: "Penghapusan gagal: Stok barang '{$masterStock?->name}' dari PO ini sudah terpakai pada transaksi Invoice/Penjualan.");
+                    throw new \Exception(trans('backpack::crud.po.error.cannot_delete_stock_used', ['name' => $masterStock?->name]));
+                }
+
+                // Proteksi 2: Cek apakah stok fisik master masih cukup untuk di-revert (belum keluar lewat Surat Jalan / Delivery Note)
+                if ($masterStock && $masterStock->qty < $qtyToRevert) {
+                    throw new \Exception(trans('backpack::crud.po.error.cannot_delete_physical_stock_used', ['name' => $masterStock?->name]));
                 }
 
                 // 1. Rollback Qty pada Layer History

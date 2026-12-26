@@ -3,7 +3,12 @@
 namespace App\Repositories\DeviceStock;
 
 use App\Models\Account;
+use App\Models\DeliveryNote;
 use App\Models\DeviceStock;
+use App\Models\DeviceStockHistory;
+use App\Models\DeviceStockMutation;
+use App\Models\InvoiceClient;
+use App\Models\PurchaseOrder;
 use App\DTOs\DeviceStock\DeviceStockFilterData;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -123,5 +128,97 @@ class DeviceStockRepository
         }
 
         return $results;
+    }
+
+    /**
+     * Ambil ringkasan layer FIFO (device_stock_histories) dan riwayat mutasi (device_stock_mutations)
+     * untuk 1 item barang persediaan.
+     */
+    public function getFifoSummary(int $deviceStockId): array
+    {
+        $stock = DeviceStock::with('category')->findOrFail($deviceStockId);
+
+        // Layer FIFO urut dari yang paling lama masuk (ORDER BY id ASC)
+        $layers = DeviceStockHistory::where('device_stock_id', $stock->id)
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $totalFifoQty = (int) $layers->sum('qty');
+        $activeLayersCount = $layers->where('qty', '>', 0)->count();
+        $totalFifoValueBase = (float) $layers->sum(function ($layer) {
+            return (int) $layer->qty * (float) $layer->buy_price_base;
+        });
+
+        // Ambil 100 mutasi terbaru (kecuali mutasi HPP / InvoiceClient)
+        $mutations = DeviceStockMutation::with('history')
+            ->where('device_stock_id', $stock->id)
+            ->where(function ($q) {
+                $q->whereNull('reference_type')
+                    ->orWhere('reference_type', '!=', InvoiceClient::class);
+            })
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get();
+
+        // Batch-load nomor referensi untuk menghindari N+1 query
+        $poIds = $mutations->where('reference_type', PurchaseOrder::class)->pluck('reference_id')->filter()->unique()->all();
+        $dnIds = $mutations->where('reference_type', DeliveryNote::class)->pluck('reference_id')->filter()->unique()->all();
+        $invIds = $mutations->where('reference_type', InvoiceClient::class)->pluck('reference_id')->filter()->unique()->all();
+
+        $poNumbers = !empty($poIds) ? PurchaseOrder::whereIn('id', $poIds)->pluck('po_number', 'id')->all() : [];
+        $dnNumbers = !empty($dnIds) ? DeliveryNote::whereIn('id', $dnIds)->pluck('number', 'id')->all() : [];
+        $invNumbers = !empty($invIds) ? InvoiceClient::whereIn('id', $invIds)->pluck('invoice_number', 'id')->all() : [];
+
+        $formattedMutations = $mutations->map(function ($mutation) use ($stock, $poNumbers, $dnNumbers, $invNumbers) {
+            $refLabel = '-';
+            $channelKey = 'other';
+            $channelBadgeClass = 'bg-secondary';
+
+            if ($mutation->reference_type === PurchaseOrder::class) {
+                $refLabel = 'PO #' . ($poNumbers[$mutation->reference_id] ?? $mutation->reference_id);
+                $channelKey = 'po_in';
+                $channelBadgeClass = 'bg-success';
+            } elseif ($mutation->reference_type === DeliveryNote::class) {
+                $refLabel = 'SJ #' . ($dnNumbers[$mutation->reference_id] ?? $mutation->reference_id);
+                $channelKey = 'dn_physical';
+                $channelBadgeClass = 'bg-warning text-dark';
+            } elseif ($mutation->reference_type === InvoiceClient::class) {
+                $refLabel = 'INV #' . ($invNumbers[$mutation->reference_id] ?? $mutation->reference_id);
+                $channelKey = 'invoice_fifo';
+                $channelBadgeClass = 'bg-primary';
+            } elseif ($mutation->reference_type === DeviceStock::class) {
+                $refLabel = $stock->code ?: ('#' . $stock->id);
+                $channelKey = 'initial_stock';
+                $channelBadgeClass = 'bg-info text-dark';
+            }
+
+            $buyPriceBase = $mutation->buy_price_base ?? $mutation->history?->buy_price_base;
+
+            return [
+                'id'                  => $mutation->id,
+                'created_at'          => $mutation->created_at ? $mutation->created_at->format('d/m/Y H:i') : '-',
+                'type'                => $mutation->type,
+                'channel_key'         => $channelKey,
+                'channel_badge_class' => $channelBadgeClass,
+                'reference_label'     => $refLabel,
+                'layer_id'            => $mutation->device_stock_history_id,
+                'qty_before'          => (int) $mutation->qty_before,
+                'qty_change'          => (int) $mutation->qty_change,
+                'qty_after'           => (int) $mutation->qty_after,
+                'buy_price_base'      => $buyPriceBase !== null ? (float) $buyPriceBase : null,
+                'note'                => $mutation->note ?? '-',
+            ];
+        })->all();
+
+        return [
+            'stock'                => $stock,
+            'layers'               => $layers,
+            'mutations'            => $formattedMutations,
+            'physical_qty'         => (int) $stock->qty,
+            'total_fifo_qty'       => $totalFifoQty,
+            'active_layers_count'  => $activeLayersCount,
+            'total_layers_count'   => $layers->count(),
+            'total_fifo_value_base' => $totalFifoValueBase,
+        ];
     }
 }

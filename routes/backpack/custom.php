@@ -362,6 +362,7 @@ Route::group([
 
     Route::prefix('inventory')->group(function () {
         Route::post('device-stock/select2-account', [DeviceStockCrudController::class, 'select2Account']);
+        Route::get('device-stock/{id}/fifo-layers', [DeviceStockCrudController::class, 'fifoLayers']);
         Route::crud('device-stock', 'DeviceStockCrudController');
         Route::post('device-stock/export-pdf', [DeviceStockCrudController::class, 'exportPdf']);
         Route::post('device-stock/export-excel', [DeviceStockCrudController::class, 'exportExcel']);

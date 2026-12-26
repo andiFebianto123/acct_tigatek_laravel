@@ -151,12 +151,13 @@ class InvoiceClientService
 
             $this->saveDetails($invoice, $dto->invoice_client_details);
 
-            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada, atau konsumsi FIFO langsung untuk Persediaan tanpa Surat Jalan
+            // Link & kunci Surat Jalan jika ada (tanpa memotong stok fisik & tanpa mengambil HPP dari Surat Jalan)
             if ($dto->delivery_note_id) {
-                $this->processDeliveryNoteReconciliation($invoice, $dto);
-            } elseif ($invoice->type_device === DeviceStock::class) {
-                $this->consumeFifoStock($invoice);
+                $this->linkDeliveryNote($invoice, $dto);
             }
+
+            // Hitung HPP & potong hanya Layer FIFO (device_stock_histories), tanpa menyentuh stok master (device_stocks.qty)
+            $this->consumeFifoStock($invoice);
 
             // Jika invoice berasal dari recurring billing notification, majukan reminder ke siklus berikutnya
             if (!empty($invoice->billing_notification_id)) {
@@ -332,12 +333,13 @@ class InvoiceClientService
                 ->whereNotNull('device_stock_id')
                 ->exists();
 
-            // Rekonsiliasi FIFO & HPP dengan Surat Jalan jika ada, atau konsumsi FIFO langsung untuk Persediaan tanpa Surat Jalan
+            // Link & kunci Surat Jalan jika ada (tanpa memotong stok fisik & tanpa mengambil HPP dari Surat Jalan)
             if ($dto->delivery_note_id) {
-                $this->processDeliveryNoteReconciliation($invoice, $dto);
-            } elseif ($invoice->type_device === DeviceStock::class) {
-                $this->consumeFifoStock($invoice);
+                $this->linkDeliveryNote($invoice, $dto);
             }
+
+            // Hitung HPP & potong hanya Layer FIFO (device_stock_histories), tanpa menyentuh stok master (device_stocks.qty)
+            $this->consumeFifoStock($invoice);
 
             if ($hadDeviceStockDetails || $hasDeviceStockDetails || $invoice->wasChanged([
                 'price_total_exclude_ppn',
@@ -363,18 +365,13 @@ class InvoiceClientService
         DB::transaction(function () use ($id) {
             $invoice = InvoiceClient::findOrFail($id);
 
-            // Revert stok FIFO / mutasi invoice jika ada
+            // Revert layer FIFO invoice jika ada (tanpa menyentuh stok master device_stocks.qty)
             $this->revertFifoStock($invoice);
 
             // Lepas penguncian Surat Jalan jika terhubung
             \App\Models\DeliveryNote::where('invoice_client_id', $id)
                 ->orWhere('id', $invoice->delivery_note_id)
                 ->update(['invoice_client_id' => null]);
-
-            // Revert stok FIFO jika invoice menggunakan Persediaan
-            if ($invoice->type_device === \App\Models\DeviceStock::class) {
-                $this->revertFifoStock($invoice);
-            }
 
             if ($invoice->invoice_document && Storage::disk('public')->exists($invoice->invoice_document)) {
                 Storage::disk('public')->delete($invoice->invoice_document);
@@ -667,18 +664,16 @@ class InvoiceClientService
     }
 
     // =========================================================================
-    // FIFO STOCK CONSUMPTION
+    // FIFO LAYER CONSUMPTION (HPP ONLY — TIDAK MEMOTONG STOK MASTER)
     // =========================================================================
 
     /**
-     * Konsumsi stok device secara FIFO berdasarkan detail invoice.
+     * Konsumsi layer modal FIFO (device_stock_histories) berdasarkan detail invoice
+     * untuk membentuk nilai HPP (cogs_amount & cogs_amount_base), tanpa memotong device_stocks.qty.
      * Dipanggil setelah saveDetails() di createInvoice / updateInvoice.
      */
     public function consumeFifoStock(InvoiceClient $invoice): void
     {
-        // Validasi stok dulu sebelum dipotong
-        $this->validateStockSufficiency($invoice);
-
         $details = InvoiceClientDetail::where('invoice_client_id', $invoice->id)
             ->whereNotNull('device_stock_id')
             ->get();
@@ -689,7 +684,7 @@ class InvoiceClientService
     }
 
     /**
-     * Proses konsumsi stok FIFO untuk 1 baris detail invoice.
+     * Proses konsumsi layer FIFO untuk 1 baris detail invoice (hanya memotong device_stock_histories.qty).
      */
     private function consumeDeviceStockFifo(InvoiceClient $invoice, InvoiceClientDetail $detail): void
     {
@@ -712,28 +707,28 @@ class InvoiceClientService
         $totalCogsBase = 0.0;
         $totalCogs     = 0.0;
         $qtyRemaining  = $qtyNeeded;
+        $invoiceCurrencyCode = $invoice->currency_code ?? 'IDR';
+        $exchangeRate        = (float) ($invoice->exchange_rate ?? 1.0);
 
         foreach ($layers as $layer) {
             if ($qtyRemaining <= 0) break;
 
-            $qtyFromLayer     = min($layer->qty, $qtyRemaining);
+            $qtyFromLayer      = min((int) $layer->qty, $qtyRemaining);
             $cogsBaseFromLayer = $qtyFromLayer * (float) $layer->buy_price_base;
 
             // Hitung COGS dalam currency invoice (jika IDR, sama dengan base)
-            $invoiceCurrencyCode    = $invoice->currency_code ?? 'IDR';
-            $exchangeRate           = (float) ($invoice->exchange_rate ?? 1.0);
-            $cogsInInvoiceCurrency  = ($invoiceCurrencyCode === 'IDR')
+            $cogsInInvoiceCurrency = ($invoiceCurrencyCode === 'IDR')
                 ? $cogsBaseFromLayer
                 : round($cogsBaseFromLayer / max($exchangeRate, 1), 4);
 
             $totalCogsBase += $cogsBaseFromLayer;
             $totalCogs     += $cogsInInvoiceCurrency;
 
-            $qtyBefore  = $layer->qty;
+            $qtyBefore  = (int) $layer->qty;
             $layer->qty -= $qtyFromLayer;
             $layer->save();
 
-            // Catat mutasi OUT per layer
+            // Catat mutasi FIFO HPP OUT per layer (tidak memotong device_stocks.qty)
             DeviceStockMutation::create([
                 'device_stock_id'         => $masterStock->id,
                 'device_stock_history_id' => $layer->id,
@@ -742,9 +737,9 @@ class InvoiceClientService
                 'type'                    => 'OUT',
                 'qty_before'              => $qtyBefore,
                 'qty_change'              => -$qtyFromLayer,
-                'qty_after'               => $layer->qty,
+                'qty_after'               => (int) $layer->qty,
                 'buy_price_base'          => $layer->buy_price_base,
-                'note'                    => 'FIFO OUT - Invoice #' . $invoice->invoice_number,
+                'note'                    => 'FIFO HPP OUT - Invoice #' . $invoice->invoice_number,
             ]);
 
             $qtyRemaining -= $qtyFromLayer;
@@ -753,32 +748,18 @@ class InvoiceClientService
         // Jaring Pengaman / Fallback HPP: jika sisa kuantitas belum teralokasi dari layer FIFO
         if ($qtyRemaining > 0) {
             $fallbackBuyPriceBase = $this->resolveFallbackBuyPriceBase($masterStock);
-            $fallbackLayer = DeviceStockHistory::firstOrCreate(
-                [
-                    'device_stock_id' => $masterStock->id,
-                    'buy_price_base'  => $fallbackBuyPriceBase,
-                ],
-                [
-                    'currency_code'  => $masterStock->currency_code ?? 'IDR',
-                    'buy_price'      => (float) ($masterStock->buy_price ?? 0),
-                    'exchange_rate'  => (float) ($masterStock->exchange_rate ?? 1.0),
-                    'qty'            => max(0, (int) $masterStock->qty - $qtyNeeded),
-                ]
-            );
-
             $cogsBaseFallback = $qtyRemaining * $fallbackBuyPriceBase;
-            $invoiceCurrencyCode    = $invoice->currency_code ?? 'IDR';
-            $exchangeRate           = (float) ($invoice->exchange_rate ?? 1.0);
-            $cogsInInvoiceCurrency  = ($invoiceCurrencyCode === 'IDR')
+            $cogsInInvoiceCurrency = ($invoiceCurrencyCode === 'IDR')
                 ? $cogsBaseFallback
                 : round($cogsBaseFallback / max($exchangeRate, 1), 4);
 
             $totalCogsBase += $cogsBaseFallback;
             $totalCogs     += $cogsInInvoiceCurrency;
 
+            // device_stock_history_id dibiarkan null karena tidak memotong layer history fisik
             DeviceStockMutation::create([
                 'device_stock_id'         => $masterStock->id,
-                'device_stock_history_id' => $fallbackLayer->id,
+                'device_stock_history_id' => null,
                 'reference_type'          => InvoiceClient::class,
                 'reference_id'            => $invoice->id,
                 'type'                    => 'OUT',
@@ -786,47 +767,44 @@ class InvoiceClientService
                 'qty_change'              => -$qtyRemaining,
                 'qty_after'               => 0,
                 'buy_price_base'          => $fallbackBuyPriceBase,
-                'note'                    => 'FIFO OUT (Fallback Master) - Invoice #' . $invoice->invoice_number,
+                'note'                    => 'FIFO HPP OUT (Fallback Master) - Invoice #' . $invoice->invoice_number,
             ]);
 
             $qtyRemaining = 0;
         }
 
-        // Update master stock qty
-        $masterStock->qty = max(0, $masterStock->qty - $qtyNeeded);
-        $masterStock->save();
-
-        // Simpan COGS ke baris detail invoice
+        // Simpan COGS ke baris detail invoice (tanpa mengubah device_stocks.qty)
         $detail->cogs_amount      = round($totalCogs, 4);
         $detail->cogs_amount_base = round($totalCogsBase, 4);
         $detail->save();
     }
 
     /**
-     * Kembalikan (revert) stok FIFO dari seluruh mutasi OUT Invoice ini.
+     * Kembalikan (revert) layer FIFO (device_stock_histories.qty) dari seluruh mutasi Invoice ini.
+     * TIDAK menyentuh stok fisik master (device_stocks.qty).
      * Dipanggil sebelum update/delete invoice.
      */
     public function revertFifoStock(InvoiceClient $invoice): void
     {
         $mutations = DeviceStockMutation::where('reference_type', InvoiceClient::class)
             ->where('reference_id', $invoice->id)
-            ->where('type', 'OUT')
             ->get();
 
         foreach ($mutations as $mutation) {
-            $layer  = DeviceStockHistory::find($mutation->device_stock_history_id);
-            $master = DeviceStock::find($mutation->device_stock_id);
+            $qtyChange = abs((int) $mutation->qty_change);
 
-            $qtyToReturn = abs($mutation->qty_change);
-
-            if ($layer) {
-                $layer->qty += $qtyToReturn;
-                $layer->save();
-            }
-
-            if ($master) {
-                $master->qty += $qtyToReturn;
-                $master->save();
+            if ($mutation->device_stock_history_id && $qtyChange > 0) {
+                $layer = DeviceStockHistory::find($mutation->device_stock_history_id);
+                if ($layer) {
+                    if ($mutation->type === 'OUT' && (int) $mutation->qty_before > (int) $mutation->qty_after) {
+                        $layer->qty += $qtyChange;
+                        $layer->save();
+                    } elseif ($mutation->type === 'IN' && (int) $mutation->qty_after > (int) $mutation->qty_before) {
+                        // Kompatibilitas data lama jika ada mutasi IN pengembalian selisih
+                        $layer->qty = max(0, (int) $layer->qty - $qtyChange);
+                        $layer->save();
+                    }
+                }
             }
 
             $mutation->delete();
@@ -839,9 +817,10 @@ class InvoiceClientService
     }
 
     /**
-     * Memproses rekonsiliasi Invoice Client dengan Surat Jalan (DeliveryNote).
+     * Tautkan & kunci Surat Jalan (DeliveryNote) dengan Invoice Client.
+     * Tidak memotong stok fisik dan tidak menyalin HPP dari Surat Jalan (HPP dihitung penuh di Invoice).
      */
-    private function processDeliveryNoteReconciliation(InvoiceClient $invoice, InvoiceClientSaveData $dto): void
+    private function linkDeliveryNote(InvoiceClient $invoice, InvoiceClientSaveData $dto): void
     {
         if (!$dto->delivery_note_id) {
             return;
@@ -854,24 +833,24 @@ class InvoiceClientService
 
         // 1. Validasi status Surat Jalan (belum di-lock oleh invoice lain)
         if ($deliveryNote->invoice_client_id && (int) $deliveryNote->invoice_client_id !== (int) $invoice->id) {
-            throw new \Exception(trans('backpack::crud.invoice_client.error.delivery_note_already_billed') ?: 'Surat Jalan terpilih sudah diterbitkan Invoicenya pada transaksi lain.');
+            throw new \Exception(trans('backpack::crud.invoice_client.error.delivery_note_already_billed'));
         }
 
-        $exchangeRate = (float) ($invoice->exchange_rate ?? 1.0);
+        // 2. Transisi aman untuk Delivery Note lama yang belum ber-invoice & dulu sempat memotong layer FIFO:
+        //    kembalikan hanya layer device_stock_histories.qty agar tidak terpotong 2x saat Invoice konsumsi FIFO.
+        $this->releaseLegacyDeliveryNoteFifoLayers($deliveryNote);
 
-        // 3. Iterasi setiap item pada invoice
+        // 3. Tautkan delivery_note_detail_id pada item invoice yang selaras & perbarui sell_price master jika ada
         $invoiceDetails = InvoiceClientDetail::where('invoice_client_id', $invoice->id)->get();
         foreach ($invoiceDetails as $invDetail) {
             if (!$invDetail->device_stock_id) {
                 continue;
             }
 
-            // Update harga jual master (sell_price) dari input invoice
             if ($invDetail->price > 0) {
                 DeviceStock::where('id', $invDetail->device_stock_id)->update(['sell_price' => $invDetail->price]);
             }
 
-            // Cari detail Surat Jalan yang selaras
             $dnDetail = $deliveryNote->details->first(function ($d) use ($invDetail) {
                 if (!empty($invDetail->delivery_note_detail_id)) {
                     return (int) $d->id === (int) $invDetail->delivery_note_detail_id;
@@ -879,42 +858,8 @@ class InvoiceClientService
                 return (int) $d->device_stock_id === (int) $invDetail->device_stock_id;
             });
 
-            if ($dnDetail) {
-                $dnQty      = (int) $dnDetail->qty;
-                $dnCogsBase = (float) $dnDetail->cogs_amount_base;
-                $invQty     = (int) $invDetail->qty;
-
-                if ($invQty === $dnQty) {
-                    $cogsBase = $dnCogsBase;
-                } else if ($invQty < $dnQty) {
-                    // Qty Invoice lebih kecil dari Surat Jalan -> Revert layer FIFO terurai dari mutasi Surat Jalan
-                    $diffQty = $dnQty - $invQty;
-                    $revertedCogsBase = $this->revertExcessFifoStock($invoice, $deliveryNote->id, $invDetail->device_stock_id, $diffQty);
-                    $cogsBase = max(0, $dnCogsBase - $revertedCogsBase);
-                } else {
-                    // Qty Invoice lebih besar dari Surat Jalan -> Ambil HPP Surat Jalan + Konsumsi FIFO tambahan
-                    $cogsBase = $dnCogsBase;
-                    $diffQty  = $invQty - $dnQty;
-
-                    // Validasi stok fisik tambahan
-                    $masterStock = DeviceStock::find($invDetail->device_stock_id);
-                    if (!$masterStock || $masterStock->qty < $diffQty) {
-                        $stockName = $masterStock ? $masterStock->name : 'Item';
-                        $avail = $masterStock ? $masterStock->qty : 0;
-                        throw new \Exception(trans('backpack::crud.invoice_client.error.stock_insufficient_delta', [
-                            'name'      => $stockName,
-                            'available' => $avail,
-                            'needed'    => $diffQty,
-                        ]) ?: "Stok barang '{$stockName}' tidak mencukupi untuk penambahan kuantitas di Invoice. (Stok tersedia: {$avail}, Dibutuhkan tambahan: {$diffQty}).");
-                    }
-
-                    $extraCogsBase = $this->consumeExtraFifoStock($masterStock, $diffQty, $invoice);
-                    $cogsBase += $extraCogsBase;
-                }
-
+            if ($dnDetail && (int) $invDetail->delivery_note_detail_id !== (int) $dnDetail->id) {
                 $invDetail->delivery_note_detail_id = $dnDetail->id;
-                $invDetail->cogs_amount_base        = round($cogsBase, 4);
-                $invDetail->cogs_amount             = round($cogsBase / max($exchangeRate, 1.0), 4);
                 $invDetail->save();
             }
         }
@@ -925,176 +870,38 @@ class InvoiceClientService
     }
 
     /**
-     * Revert selisih stok lebih kembali ke gudang dengan menelusuri layer mutasi FIFO Surat Jalan.
+     * Kompatibilitas data lama: lepaskan potongan layer FIFO dari Delivery Note lama (yang dibuat sebelum pemisahan)
+     * tanpa mengubah stok fisik (device_stocks.qty), sehingga konsumsi FIFO di Invoice tidak memotong layer 2x.
      */
-    private function revertExcessFifoStock(InvoiceClient $invoice, int $deliveryNoteId, int $deviceStockId, int $qtyToReturn): float
+    private function releaseLegacyDeliveryNoteFifoLayers(\App\Models\DeliveryNote $deliveryNote): void
     {
-        if ($qtyToReturn <= 0) return 0.0;
-
-        $mutations = DeviceStockMutation::where('reference_type', \App\Models\DeliveryNote::class)
-            ->where('reference_id', $deliveryNoteId)
-            ->where('device_stock_id', $deviceStockId)
+        $legacyMutations = DeviceStockMutation::where('reference_type', \App\Models\DeliveryNote::class)
+            ->where('reference_id', $deliveryNote->id)
             ->where('type', 'OUT')
-            ->orderBy('id', 'desc')
+            ->whereNotNull('device_stock_history_id')
             ->get();
 
-        $revertedCogsBase = 0.0;
-        $remainingToReturn = $qtyToReturn;
-
-        foreach ($mutations as $mutation) {
-            if ($remainingToReturn <= 0) break;
-
-            $layer  = DeviceStockHistory::find($mutation->device_stock_history_id);
-            $master = DeviceStock::find($mutation->device_stock_id);
-
-            $portion = min(abs($mutation->qty_change), $remainingToReturn);
-            $cogsPortion = $portion * (float) $mutation->buy_price_base;
-            $revertedCogsBase += $cogsPortion;
-
-            if ($layer) {
-                $qtyBefore = $layer->qty;
-                $layer->qty += $portion;
-                $layer->save();
-
-                // Catat log mutasi IN pengembalian selisih Invoice
-                DeviceStockMutation::create([
-                    'device_stock_id'         => $master->id ?? $deviceStockId,
-                    'device_stock_history_id' => $layer->id,
-                    'reference_type'          => InvoiceClient::class,
-                    'reference_id'            => $invoice->id,
-                    'type'                    => 'IN',
-                    'qty_before'              => $qtyBefore,
-                    'qty_change'              => $portion,
-                    'qty_after'               => $layer->qty,
-                    'buy_price_base'          => $mutation->buy_price_base,
-                    'note'                    => 'Reversi Selisih Qty Invoice #' . $invoice->invoice_number,
-                ]);
-            }
-
-            if ($master) {
-                $master->qty += $portion;
-                $master->save();
-            }
-
-            $remainingToReturn -= $portion;
+        if ($legacyMutations->isEmpty()) {
+            return;
         }
 
-        // Fallback jika tidak ada mutasi spesifik ditemukan
-        if ($remainingToReturn > 0) {
-            $master = DeviceStock::find($deviceStockId);
-            if ($master) {
-                $master->qty += $remainingToReturn;
-                $master->save();
+        foreach ($legacyMutations as $mutation) {
+            $qtyToRelease = abs((int) $mutation->qty_change);
+            if ($qtyToRelease > 0 && (int) $mutation->qty_before > (int) $mutation->qty_after) {
+                $layer = DeviceStockHistory::find($mutation->device_stock_history_id);
+                if ($layer) {
+                    $layer->qty += $qtyToRelease;
+                    $layer->save();
+                }
             }
 
-            $layer = DeviceStockHistory::where('device_stock_id', $deviceStockId)
-                ->orderBy('id', 'desc')
-                ->first();
-
-            if ($layer) {
-                $qtyBefore = $layer->qty;
-                $layer->qty += $remainingToReturn;
-                $layer->save();
-
-                DeviceStockMutation::create([
-                    'device_stock_id'         => $deviceStockId,
-                    'device_stock_history_id' => $layer->id,
-                    'reference_type'          => InvoiceClient::class,
-                    'reference_id'            => $invoice->id,
-                    'type'                    => 'IN',
-                    'qty_before'              => $qtyBefore,
-                    'qty_change'              => $remainingToReturn,
-                    'qty_after'               => $layer->qty,
-                    'buy_price_base'          => $layer->buy_price_base,
-                    'note'                    => 'Reversi Selisih Qty Invoice #' . $invoice->invoice_number,
-                ]);
-
-                $revertedCogsBase += ($remainingToReturn * (float) $layer->buy_price_base);
-            }
+            $mutation->device_stock_history_id = null;
+            $mutation->buy_price_base = null;
+            $mutation->save();
         }
 
-        return $revertedCogsBase;
-    }
-
-    /**
-     * Konsumsi stok FIFO tambahan saat Qty Invoice > Qty Surat Jalan.
-     */
-    private function consumeExtraFifoStock(DeviceStock $masterStock, int $qtyNeeded, InvoiceClient $invoice): float
-    {
-        $layers = DeviceStockHistory::where('device_stock_id', $masterStock->id)
-            ->where('qty', '>', 0)
-            ->orderBy('id', 'asc')
-            ->get();
-
-        $totalCogsBase = 0.0;
-        $qtyRemaining  = $qtyNeeded;
-
-        foreach ($layers as $layer) {
-            if ($qtyRemaining <= 0) break;
-
-            $qtyFromLayer      = min($layer->qty, $qtyRemaining);
-            $cogsBaseFromLayer = $qtyFromLayer * (float) $layer->buy_price_base;
-            $totalCogsBase    += $cogsBaseFromLayer;
-
-            $qtyBefore  = $layer->qty;
-            $layer->qty -= $qtyFromLayer;
-            $layer->save();
-
-            DeviceStockMutation::create([
-                'device_stock_id'         => $masterStock->id,
-                'device_stock_history_id' => $layer->id,
-                'reference_type'          => InvoiceClient::class,
-                'reference_id'            => $invoice->id,
-                'type'                    => 'OUT',
-                'qty_before'              => $qtyBefore,
-                'qty_change'              => -$qtyFromLayer,
-                'qty_after'               => $layer->qty,
-                'buy_price_base'          => $layer->buy_price_base,
-                'note'                    => 'FIFO OUT Tambahan - Invoice #' . $invoice->invoice_number,
-            ]);
-
-            $qtyRemaining -= $qtyFromLayer;
-        }
-
-        // Jaring Pengaman / Fallback HPP: jika sisa kuantitas belum teralokasi dari layer FIFO
-        if ($qtyRemaining > 0) {
-            $fallbackBuyPriceBase = $this->resolveFallbackBuyPriceBase($masterStock);
-            $fallbackLayer = DeviceStockHistory::firstOrCreate(
-                [
-                    'device_stock_id' => $masterStock->id,
-                    'buy_price_base'  => $fallbackBuyPriceBase,
-                ],
-                [
-                    'currency_code'  => $masterStock->currency_code ?? 'IDR',
-                    'buy_price'      => (float) ($masterStock->buy_price ?? 0),
-                    'exchange_rate'  => (float) ($masterStock->exchange_rate ?? 1.0),
-                    'qty'            => max(0, (int) $masterStock->qty - $qtyNeeded),
-                ]
-            );
-
-            $cogsBaseFallback = $qtyRemaining * $fallbackBuyPriceBase;
-            $totalCogsBase += $cogsBaseFallback;
-
-            DeviceStockMutation::create([
-                'device_stock_id'         => $masterStock->id,
-                'device_stock_history_id' => $fallbackLayer->id,
-                'reference_type'          => InvoiceClient::class,
-                'reference_id'            => $invoice->id,
-                'type'                    => 'OUT',
-                'qty_before'              => 0,
-                'qty_change'              => -$qtyRemaining,
-                'qty_after'               => 0,
-                'buy_price_base'          => $fallbackBuyPriceBase,
-                'note'                    => 'FIFO OUT Tambahan (Fallback Master) - Invoice #' . $invoice->invoice_number,
-            ]);
-
-            $qtyRemaining = 0;
-        }
-
-        $masterStock->qty = max(0, $masterStock->qty - $qtyNeeded);
-        $masterStock->save();
-
-        return $totalCogsBase;
+        \App\Models\DeliveryNoteDetail::where('delivery_note_id', $deliveryNote->id)
+            ->update(['cogs_amount' => 0, 'cogs_amount_base' => 0]);
     }
 
     /**

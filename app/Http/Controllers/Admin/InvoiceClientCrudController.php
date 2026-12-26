@@ -2997,7 +2997,6 @@ class InvoiceClientCrudController extends CrudController
                 'name'                    => $detail->description ?? $detail->device_stock?->name ?? '',
                 'qty'                     => (int) $detail->qty,
                 'price'                   => (float) ($detail->device_stock?->sell_price ?? 0),
-                'cogs_amount_base'        => (float) $detail->cogs_amount_base,
             ];
         }
 

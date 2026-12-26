@@ -10,6 +10,7 @@ use App\Http\Exports\ExportExcel;
 use App\Http\Helpers\CustomHelper;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Http\Requests\DeliveryNoteRequest;
 use App\Http\Controllers\CrudController;
@@ -748,14 +749,23 @@ class DeliveryNoteCrudController extends CrudController
         // get entry ID from Request (makes sure its the last ID for nested resources)
         $id = $this->crud->getCurrentEntryId() ?? $id;
 
-        $this->crud->delete($id);
+        try {
+            $this->service->deleteDeliveryNote((int) $id);
 
-        $messages['success'][] = trans('backpack::crud.delete_confirmation_message');
-        $messages['events'] = [
-            'crudTable-filter_delivery_note_plugin_load' => true,
-            'crudTable-delivery_note_create_success' => true,
-        ];
-        return response()->json($messages);
+            $messages['success'][] = trans('backpack::crud.delete_confirmation_message');
+            $messages['events'] = [
+                'crudTable-filter_delivery_note_plugin_load' => true,
+                'crudTable-delivery_note_create_success' => true,
+            ];
+            return response()->json($messages);
+        } catch (\Exception $e) {
+            Log::error('Error deleting delivery note: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 400);
+        }
     }
 
     /**
